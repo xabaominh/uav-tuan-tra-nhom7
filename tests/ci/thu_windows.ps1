@@ -44,7 +44,7 @@ Start-Sleep 5
 Chup "desktop"
 if ([int](python tests/ci/kich_ban.py dem-phien) -le $truoc) { throw "Bản desktop chưa đăng nhập được" }
 python tests/ci/kich_ban.py tinh-huong
-1..8 | ForEach-Object { Start-Sleep -Milliseconds 700; Chup "desktop-canh-bao-$_" }
+1..20 | ForEach-Object { Start-Sleep -Milliseconds 700; Chup "desktop-canh-bao-$_" }
 Start-Sleep 4
 New-Item anh-ci\dung.txt | Out-Null
 $app.Refresh()

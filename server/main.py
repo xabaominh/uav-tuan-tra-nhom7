@@ -299,7 +299,7 @@ def find_session(token):
     return found[0] if found else None
 
 
-def session(authorization: str = Header("")):
+async def session(authorization: str = Header("")):
     s = find_session(authorization.removeprefix("Bearer "))
     if not s:
         raise HTTPException(401, "Cần đăng nhập")
