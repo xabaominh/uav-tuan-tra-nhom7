@@ -187,8 +187,6 @@ static bool on_connect(void *user, uint32_t address, bool read) {
   c->bus = address == 0x68 ? &c->mpu : address == 0x1E ? &c->mag : address == 0x77 ? &c->bmp : NULL;
   if (!c->bus) return false;
   c->first = true;
-  if (read && c->bus == &c->mpu) sample_mpu(c, c->mpu.reg);         // chốt số đo khi bắt đầu đọc
-  if (read && c->bus == &c->mag) sample_mag(c, c->mag.reg);
   return true;
 }
 static uint8_t on_read(void *user) {
@@ -198,7 +196,13 @@ static uint8_t on_read(void *user) {
 static bool on_write(void *user, uint8_t data) {
   chip_t *c = user;
   if (!c->bus) return false;
-  if (c->first) { c->bus->ptr = data; c->first = false; return true; }
+  if (c->first) {                                                  // byte đầu là số thanh ghi: chốt số đo mới
+    c->first = false;
+    c->bus->ptr = data;
+    if (c->bus == &c->mpu) sample_mpu(c, c->mpu.reg);
+    if (c->bus == &c->mag) sample_mag(c, c->mag.reg);
+    return true;
+  }
   uint8_t at = c->bus->ptr++;
   c->bus->reg[at] = data;
   if (c->bus == &c->bmp && at == 0xF4) bmp_start(c, data);
@@ -262,7 +266,8 @@ void chip_init(void) {
     c->bmp.reg[0xAB + 2 * i] = (uint8_t)cal[i];
   }
 
-  const uart_config_t uart = {.tx = pin_init("SIM", INPUT_PULLUP), .rx = NO_PIN, .baud_rate = 115200};
+  // Wokwi báo lỗi nếu bỏ trống rx (NO_PIN), nên trỏ tạm vào chân nguồn, không dùng tới
+  const uart_config_t uart = {.tx = pin_init("SIM", INPUT_PULLUP), .rx = pin_init("VCC", INPUT), .baud_rate = 38400};
   c->sim = uart_init(&uart);
   const timer_config_t timer = {.user_data = c, .callback = on_step};
   timer_start(timer_init(&timer), STEP_US, true);

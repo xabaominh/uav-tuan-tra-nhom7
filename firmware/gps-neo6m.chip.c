@@ -99,11 +99,9 @@ static void on_period(void *user) {
 void chip_init(void) {
   chip_t *c = calloc(1, sizeof(chip_t));
   c->lost = attr_init("matSong", 0);
-  const uart_config_t sim = {.user_data = c, .rx = pin_init("SIM", INPUT), .tx = NO_PIN,
-                             .baud_rate = 115200, .rx_data = on_byte};
-  uart_init(&sim);
-  const uart_config_t out = {.tx = pin_init("TX", INPUT_PULLUP), .rx = NO_PIN, .baud_rate = 38400};
-  c->uart = uart_init(&out);
+  const uart_config_t uart = {.user_data = c, .rx = pin_init("SIM", INPUT), .tx = pin_init("TX", INPUT_PULLUP),
+                              .baud_rate = 38400, .rx_data = on_byte};
+  c->uart = uart_init(&uart);
   const timer_config_t timer = {.user_data = c, .callback = on_period};
   timer_start(timer_init(&timer), PERIOD_US, true);
 }
