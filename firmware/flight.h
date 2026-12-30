@@ -18,15 +18,16 @@ const float BATT_TAKEOFF = 30;       // % pin tối thiểu để cất cánh
 const float BATT_RTL = 20;           // % pin tự quay về
 const float BATT_LAND = 10;          // % pin hạ cánh tại chỗ
 const float TILT_LIMIT = 60;         // độ
-const float OBSTACLE_CM = 80;        // gần hơn mức này thì tránh
-const float CLEAR_CM = 120;          // xa hơn mức này thì coi là thoáng
+const float OBSTACLE_CM = 350;       // thấy vật gần hơn mức này thì né ngay
+const float KEEP_CM = 200;           // không tiến lại gần vật cản hơn mức này
+const float CLEAR_CM = 380;          // xa hơn mức này thì coi là thoáng
 const float LINK_TIMEOUT_S = 10;     // mất kết nối bao lâu thì quay về
 const float AVOID_TIMEOUT_S = 10;    // tránh lâu hơn mức này thì hạ cánh tại chỗ
 const float MISSION_RADIUS_M = 2000; // điểm lộ trình xa nhất
 const float FENCE_M = 2100;          // bay xa hơn mức này thì tự quay về
 const float MOVE_TIMEOUT_S = 1;      // không có lệnh lái mới thì đứng yên
-const float CRUISE_MS = 3.5;         // m/s khi bay theo lộ trình: nhanh hơn thì không kịp dừng trong 4 m HC-SR04 nhìn thấy
-const float MANUAL_MS = 3.5;         // m/s khi lái tay
+const float CRUISE_MS = 2.5;         // m/s khi bay theo lộ trình: nhanh hơn thì né không kịp trong 4 m HC-SR04 nhìn thấy
+const float MANUAL_MS = 3;           // m/s khi lái tay
 const float CLIMB_MS = 2;            // m/s lên, xuống
 const float TOUCH_MS = 0.7;          // m/s khi hạ cánh ở dưới 3 m
 const float ACCEL = 1.5;             // m/s² khi tăng tốc
@@ -278,7 +279,7 @@ class Flight {
   void steer(float vx, float vy, float dt) {
     target.holdXY = in.gps;
     float dx = vx - target.vx, dy = vy - target.vy, len = hypotf(dx, dy);
-    float most = (hypotf(vx, vy) < hypotf(target.vx, target.vy) ? BRAKE : ACCEL) * dt;
+    float most = (state == AVOID || hypotf(vx, vy) < hypotf(target.vx, target.vy) ? BRAKE : ACCEL) * dt;
     if (len > most) { dx *= most / len; dy *= most / len; }
     target.vx += dx;
     target.vy += dy;
@@ -326,8 +327,8 @@ class Flight {
 
   // Tốc độ còn kịp dừng trong khoảng HC-SR04 đang thấy. Cảm biến chỉ nhìn được 4 m, trả về 400 là thoáng.
   float sightSpeed() const {
-    if (in.distance >= 400) return CRUISE_MS;
-    float room = in.distance / 100 - OBSTACLE_CM / 100 - speed * 0.4f;     // trừ quãng đường trôi trước khi kịp hãm
+    if (in.distance >= 400) return MANUAL_MS;
+    float room = in.distance / 100 - KEEP_CM / 100 - speed * 0.4f;     // trừ quãng đường trôi trước khi kịp hãm
     return sqrtf(2 * SIGHT_BRAKE * fmaxf(room, 0)) + 0.2f;
   }
 
@@ -343,7 +344,7 @@ class Flight {
     return true;
   }
 
-  // Dạt ngang sang phải cho tới khi phía trước thoáng đủ 1 giây.
+  // Dạt ngang sang phải cho tới khi phía trước thoáng đủ 1 giây, đang quá gần vật thì vừa dạt vừa lùi.
   // Vật cản không hết thì hạ cánh, không dạt mãi.
   void avoid(float& vx, float& vy, float dt) {
     if (in.distance > CLEAR_CM) clearFor_ += dt; else clearFor_ = 0;
@@ -354,8 +355,9 @@ class Flight {
       state = LAND;
       return;
     }
-    vx = 2 * sinf(avoidHeading_ * DEG);
-    vy = 2 * cosf(avoidHeading_ * DEG);
+    float h = avoidHeading_ * DEG, back = clampf((KEEP_CM - in.distance) / 100, 0, 1);
+    vx = 2 * sinf(h) + back * cosf(h);
+    vy = 2 * cosf(h) - back * sinf(h);
   }
 
   void manual(float& vx, float& vy, float dt) {
@@ -369,7 +371,7 @@ class Flight {
       return;
     }
     target.yaw = wrapPi(target.yaw + mvY_ * 60 * DEG * dt);
-    float f = in.distance < OBSTACLE_CM ? fminf(mvF_, 0) : mvF_;  // chặn tiến khi có vật cản
+    float f = in.distance < KEEP_CM ? fminf(mvF_, 0) : mvF_;  // chặn tiến khi có vật cản
     f = fminf(f, sightSpeed() / MANUAL_MS);
     float len = hypotf(f, mvR_);
     if (len > 0.01f) {

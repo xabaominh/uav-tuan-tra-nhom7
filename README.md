@@ -76,7 +76,7 @@ mức ga 4 động cơ -> khối thân UAV (lực, gió, quán tính) -> MPU6050
 - `nav.h` trộn con quay với gia tốc kế để ra góc nghiêng, trộn GPS, BMP180 và gia tốc để ra vị trí, độ cao, vận tốc.
 - `control.h` chạy 50 lần mỗi giây: vị trí, vận tốc, góc nghiêng, tốc độ xoay, rồi chia ga cho bốn động cơ. Đặt hệ số PID tốc độ xoay bằng 0 thì UAV lật ngay khi cất cánh.
 - Chưa có GPS thì không cho cất cánh. Mất GPS quá 2 giây khi đang bay thì hạ cánh tại chỗ.
-- Tốc độ tuần tra 3,5 m/s. HC-SR04 thấy vật dưới 80 cm thì tránh sang phải, trên 120 cm thì bay tiếp.
+- Tốc độ tuần tra 2,5 m/s, lái tay 3 m/s. HC-SR04 thấy vật dưới 3,5 m thì né sang phải ngay, còn dưới 2 m thì vừa né vừa lùi, trên 3,8 m thì bay tiếp.
 
 Wokwi chạy chậm hơn thời gian thật, thời gian mô phỏng và tốc độ hiện ở góc phải. Đóng bớt chương trình nặng nếu thấy dưới 20%. Trên bản miễn phí, lần biên dịch đầu mất khoảng một phút.
 
@@ -138,7 +138,7 @@ Mặc định dùng broker công cộng `broker.hivemq.com` để chạy thử n
 
 ## 4. Kiểm thử logic bay
 
-32 bài thử bay: cất cánh, tuần tra, gió, tránh vật cản, mất GPS, mất kết nối, pin yếu và các tình huống khẩn cấp. Bản C++ chạy chính firmware nối với chính mã của hai khối mô phỏng, chỉ thay phần giao tiếp Wokwi bằng `tests/wokwi/wokwi-api.h`.
+33 bài thử bay: cất cánh, tuần tra, gió, tránh vật cản, mất GPS, mất kết nối, pin yếu và các tình huống khẩn cấp. Bản C++ chạy chính firmware nối với chính mã của hai khối mô phỏng, chỉ thay phần giao tiếp Wokwi bằng `tests/wokwi/wokwi-api.h`.
 
 Cần `gcc`, `g++` và mã nguồn thư viện ArduinoJson 7:
 
@@ -176,7 +176,7 @@ Kiểm thử phần cài thư viện và phần chạy máy chủ Java của `ch
 - UAV ảo trong `mo_phong/` là bản Python của firmware và của hai khối mô phỏng, dùng khi không mở Wokwi.
 - GPS, cảm biến và lực bay đều là mô phỏng. Thông số thân UAV (1,2 kg, lực đẩy, sức cản) là giả định, hệ số PID chỉnh cho đúng thân này, chưa bay trên máy bay thật.
 - Khối GPS, thân UAV trên Wokwi do nhóm viết (Custom Chip), vì Wokwi không có sẵn GPS, và MPU6050 có sẵn không tự nghiêng theo động cơ. Tên khối theo linh kiện thật, nhưng chỉ làm phần thanh ghi và câu NMEA mà firmware dùng.
-- Tránh vật cản chỉ là lách sang phải, dùng một cảm biến siêu âm phía trước. Trong bài thử, chỗ gần vật nhất có lần còn khoảng 0,35 m.
+- Tránh vật cản chỉ là lách sang phải, dùng một cảm biến siêu âm phía trước. Trong mô phỏng, UAV bắt đầu né khi còn cách vật khoảng 3 m, chỗ gần nhất còn khoảng 1,3 m, kể cả khi gió 8 m/s.
 - Nếu làm mạch thật, chân ECHO của HC-SR04 (5 V) cần cầu chia áp trước khi vào ESP32.
 
 ## Nguồn bên thứ ba

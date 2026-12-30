@@ -14,12 +14,13 @@ from than_uav import ThanUav
 
 PIN_CAT_CANH, PIN_QUAY_VE, PIN_HA_CANH = 30, 20, 10
 NGHIENG_TOI_DA = 60
-VAT_CAN_CM, THOANG_CM = 80, 120
+VAT_CAN_CM, THOANG_CM = 350, 380            # thấy vật gần hơn mức đầu thì né ngay, xa hơn mức sau là thoáng
+GIU_XA_CM = 200                             # không tiến lại gần vật cản hơn mức này
 MAT_NOI_S = 10
 TRANH_TOI_DA_S = 10      # tránh lâu hơn mức này thì hạ cánh tại chỗ
 BAN_KINH_M, HANG_RAO_M = 2000, 2100    # điểm lộ trình xa nhất; bay xa hơn hàng rào thì tự quay về
 LAI_TAY_HET_HAN_S = 1
-V_TUAN_TRA, V_LAI_TAY, V_DOC = 3.5, 3.5, 2
+V_TUAN_TRA, V_LAI_TAY, V_DOC = 2.5, 3, 2
 V_CHAM_DAT = 0.7          # m/s khi hạ cánh ở dưới 3 m
 TANG_TOC, HAM, HAM_TRUOC_VAT = 1.5, 3, 1     # m/s²
 MAT_GPS_S = 2            # mất GPS lâu hơn mức này thì hạ cánh tại chỗ
@@ -224,7 +225,7 @@ class ChuyenBay:
             return
         dx, dy = vx - d.vx, vy - d.vy
         dai = math.hypot(dx, dy)
-        nhat = (HAM if math.hypot(vx, vy) < math.hypot(d.vx, d.vy) else TANG_TOC) * dt
+        nhat = (HAM if self.state == "AVOID" or math.hypot(vx, vy) < math.hypot(d.vx, d.vy) else TANG_TOC) * dt
         if dai > nhat:
             dx, dy = dx * nhat / dai, dy * nhat / dai
         d.vx, d.vy, d.ax, d.ay = d.vx + dx, d.vy + dy, dx / dt, dy / dt
@@ -259,8 +260,8 @@ class ChuyenBay:
         """Tốc độ còn kịp dừng trong khoảng HC-SR04 đang thấy. Cảm biến chỉ nhìn được 4 m, trả về 400 là thoáng."""
         c = self.cam_bien["distance"]
         if c >= 400:
-            return V_TUAN_TRA
-        con = c / 100 - VAT_CAN_CM / 100 - self.speed * 0.4     # trừ quãng đường trôi trước khi kịp hãm
+            return V_LAI_TAY
+        con = c / 100 - GIU_XA_CM / 100 - self.speed * 0.4     # trừ quãng đường trôi trước khi kịp hãm
         return math.sqrt(2 * HAM_TRUOC_VAT * max(con, 0)) + 0.2
 
     def gap_vat_can(self):
@@ -323,7 +324,7 @@ class ChuyenBay:
         self.dan(vx, vy, dt)
 
     def tranh(self, dt):
-        """Dạt ngang sang phải tới khi phía trước thoáng đủ 1 giây. Quá lâu thì hạ cánh."""
+        """Dạt ngang sang phải tới khi phía trước thoáng đủ 1 giây, đang quá gần vật thì vừa dạt vừa lùi. Quá lâu thì hạ cánh."""
         self.thoang = self.thoang + dt if self.cam_bien["distance"] > THOANG_CM else 0
         if self.thoang >= 1 - SAI_SO:
             self.state = self.sau_tranh
@@ -334,7 +335,8 @@ class ChuyenBay:
             self.state = "LAND"
             return 0, 0
         h = math.radians(self.huong_tranh)
-        return 2 * math.sin(h), 2 * math.cos(h)
+        lui = kep((GIU_XA_CM - self.cam_bien["distance"]) / 100, 0, 1)
+        return 2 * math.sin(h) + lui * math.cos(h), 2 * math.cos(h) - lui * math.sin(h)
 
     def ha_canh(self, dt):
         c = self.cam_bien
@@ -361,7 +363,7 @@ class ChuyenBay:
         d.yaw = goc(d.yaw + xoay * math.radians(60) * dt)
         # Đang thấp hơn 3 m (cất hoặc hạ cánh dở) thì giữ nguyên hoặc cho lên dần, không nhảy lên 3 m
         self.len_xuong(kep(d.z + len_ * V_DOC * dt, min(d.z, CAO_MIN), CAO_MAX), V_DOC, dt)
-        if self.cam_bien["distance"] < VAT_CAN_CM:        # chặn tiến khi có vật cản
+        if self.cam_bien["distance"] < GIU_XA_CM:         # chặn tiến khi có vật cản
             tien = min(tien, 0)
         tien = min(tien, self.v_kip_dung() / V_LAI_TAY)
         manh = math.hypot(tien, phai)

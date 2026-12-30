@@ -176,7 +176,7 @@ def test_estop():
 def test_manual_deadman():
     u = flying(); assert u.cmd("MANUAL", forward=1)["ok"]
     for _ in range(8): u.cmd("MANUAL", forward=1); u.run(0.5)
-    assert 2.8 < u.t["speed"] < 4.5
+    assert 2.4 < u.t["speed"] < 4.5
     u.run(5); assert u.t["speed"] < 0.6 and u.t["state"] == "MANUAL"
     assert u.cmd("START_PATROL")["ok"]; u.until("IDLE")
 
@@ -267,9 +267,18 @@ def test_recovers_from_push():
     assert u.t["state"] == "MANUAL" and abs(u.true["roll"]) < 0.15 and u.true["z"] > 8
 
 def test_avoids_real_wall():
-    for wind in (0, 5):
-        u = Uav(); u.sense(wind=wind, wall=30); u.mission(A); u.cmd("TAKEOFF"); u.until("RTL")
-        assert u.events[0] == "OBSTACLE" and u.true["nearest"] > 0.3, u.true
+    """Né từ xa, không lao tới sát mới đổi hướng. Khoảng cách tính từ tâm UAV, cánh quạt vươn ra thêm."""
+    for wind in (0, 5, 8):
+        u = Uav(); u.sense(wind=wind, wall=30); u.mission(A); u.cmd("TAKEOFF"); u.until("PATROL")
+        while u.run(0.1) == "PATROL": pass
+        assert u.t["state"] == "AVOID" and 30 - u.true["y"] > 2.5, u.true
+        u.until("RTL")
+        assert u.events[0] == "OBSTACLE" and u.true["nearest"] > 1.3, (wind, u.true)
+
+def test_manual_stops_before_real_wall():
+    u = Uav(); u.sense(wall=30); u.cmd("TAKEOFF"); u.until("MANUAL")
+    for _ in range(50): u.cmd("MANUAL", forward=1); u.run(0.4)
+    assert u.t["state"] == "MANUAL" and 1.2 < u.true["nearest"] < 3, u.true
 
 
 if __name__ == "__main__":
