@@ -35,6 +35,7 @@ class Rig implements AutoCloseable {
     final MissionStore missions;
     final CommandService commands;
     final FlightRecorder flights;
+    final AlertService alerts;
     final UavMessageHandler handler;
 
     Rig(Path dir) {
@@ -46,7 +47,8 @@ class Rig implements AutoCloseable {
         missions = new MissionStore(db, Fakes.JSON, clock);
         commands = new CommandService(settings, live, link, db, missions, broadcaster, Fakes.JSON, clock);
         flights = new FlightRecorder(settings, live, db, clock);
-        handler = new UavMessageHandler(live, commands, flights, broadcaster, Fakes.JSON, clock);
+        alerts = new AlertService(settings, live, commands, db, broadcaster, clock);
+        handler = new UavMessageHandler(live, commands, flights, alerts, broadcaster, Fakes.JSON, clock);
     }
 
     void receive(String tail, String json) {

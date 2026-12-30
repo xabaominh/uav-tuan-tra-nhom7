@@ -19,15 +19,17 @@ public class UavMessageHandler implements Beat {
     private final LiveState live;
     private final CommandService commands;
     private final FlightRecorder flights;
+    private final AlertService alerts;
     private final Broadcaster broadcaster;
     private final JsonMapper json;
     private final Clock clock;
 
-    public UavMessageHandler(LiveState live, CommandService commands, FlightRecorder flights,
+    public UavMessageHandler(LiveState live, CommandService commands, FlightRecorder flights, AlertService alerts,
                              Broadcaster broadcaster, JsonMapper json, Clock clock) {
         this.live = live;
         this.commands = commands;
         this.flights = flights;
+        this.alerts = alerts;
         this.broadcaster = broadcaster;
         this.json = json;
         this.clock = clock;
@@ -40,6 +42,7 @@ public class UavMessageHandler implements Beat {
             live.locked(() -> {
                 switch (topic.substring(topic.lastIndexOf('/') + 1)) {
                     case "telemetry" -> onTelemetry((ObjectNode) message);
+                    case "event" -> alerts.onEvent(message);
                     case "status" -> onStatus(message);
                     case "ack" -> commands.onAck(message);
                     default -> { }
