@@ -29,7 +29,7 @@ const float CRUISE_MS = 3.5;         // m/s khi bay theo lộ trình: nhanh hơn
 const float MANUAL_MS = 3.5;         // m/s khi lái tay
 const float CLIMB_MS = 2;            // m/s lên, xuống
 const float TOUCH_MS = 0.7;          // m/s khi hạ cánh ở dưới 3 m
-const float ACCEL = 2;               // m/s² khi tăng tốc
+const float ACCEL = 1.5;             // m/s² khi tăng tốc
 const float BRAKE = 3;               // m/s² khi dừng lại, nằm trong giới hạn nghiêng 25 độ
 const float SIGHT_BRAKE = 1;         // m/s² dùng để tính tốc độ còn kịp dừng trước vật cản
 const float GPS_TIMEOUT_S = 2;       // mất GPS lâu hơn mức này thì hạ cánh tại chỗ
@@ -184,7 +184,10 @@ class Flight {
       case MANUAL: manual(vx, vy, dt); break;
       case RTL:
         if (hypotf(x, y) > ARRIVE_M && blocked()) break;
-        if (goTo(0, 0, vx, vy, dt)) state = LAND;
+        if (goTo(0, 0, vx, vy, dt)) {
+          target.x = target.y = 0;             // hạ đúng điểm xuất phát
+          state = LAND;
+        }
         break;
       case LAND: land(dt); break;
       case EMERGENCY: break;
@@ -305,6 +308,8 @@ class Flight {
     state = AVOID;
     clearFor_ = avoidFor_ = 0;
     avoidHeading_ = fmod(heading + 90, 360);
+    target.x = x;                              // bỏ điểm đang bám ở phía trước, kẻo nó kéo UAV vào vật cản
+    target.y = y;
     push("OBSTACLE", "warning", "Có vật cản phía trước, UAV đổi hướng");
     return true;
   }
