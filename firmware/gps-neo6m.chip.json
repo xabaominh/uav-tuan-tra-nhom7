@@ -1,8 +1,24 @@
 {
   "name": "GPS NEO-6M",
   "author": "Nhom 7",
-  "pins": ["VCC", "GND", "TX", "SIM"],
+  "pins": [
+    "",
+    "",
+    "",
+    "",
+    "GND",
+    "VCC",
+    "TX",
+    "SIM"
+  ],
   "controls": [
-    { "id": "matSong", "label": "Mat song GPS (1 = mat)", "type": "range", "min": 0, "max": 1, "step": 1 }
+    {
+      "id": "matSong",
+      "label": "Mat song GPS (1 = mat)",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "step": 1
+    }
   ]
 }

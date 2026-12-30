@@ -1,10 +1,50 @@
 {
-  "name": "Than UAV + MPU6050 HMC5883L BMP180",
+  "name": "Than UAV: MPU6050, HMC5883L, BMP180",
   "author": "Nhom 7",
-  "pins": ["M1", "M2", "M3", "M4", "", "GND", "VCC", "SDA", "SCL", "SIM"],
+  "pins": [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "SIM",
+    "GND",
+    "VCC",
+    "SCL",
+    "SDA",
+    "M4",
+    "M3",
+    "M2",
+    "M1"
+  ],
   "controls": [
-    { "id": "gio", "label": "Gio (m/s)", "type": "range", "min": 0, "max": 12, "step": 0.5 },
-    { "id": "huongGio", "label": "Gio thoi ve huong (do)", "type": "range", "min": 0, "max": 359, "step": 1 },
-    { "id": "nghieng", "label": "Dung tay lam nghieng (do)", "type": "range", "min": 0, "max": 90, "step": 1 }
+    {
+      "id": "gio",
+      "label": "Gio (m/s)",
+      "type": "range",
+      "min": 0,
+      "max": 12,
+      "step": 0.5
+    },
+    {
+      "id": "huongGio",
+      "label": "Gio thoi ve huong (do)",
+      "type": "range",
+      "min": 0,
+      "max": 359,
+      "step": 1
+    },
+    {
+      "id": "nghieng",
+      "label": "Dung tay lam nghieng (do)",
+      "type": "range",
+      "min": 0,
+      "max": 90,
+      "step": 1
+    }
   ]
 }

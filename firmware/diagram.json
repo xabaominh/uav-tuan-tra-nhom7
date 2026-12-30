@@ -130,15 +130,15 @@
     {
       "type": "chip-than-uav",
       "id": "than",
-      "top": -60,
-      "left": -420,
+      "top": -130,
+      "left": -450,
       "attrs": {}
     },
     {
       "type": "chip-gps-neo6m",
       "id": "gps",
-      "top": 60,
-      "left": -420,
+      "top": 30,
+      "left": -450,
       "attrs": {}
     }
   ],
