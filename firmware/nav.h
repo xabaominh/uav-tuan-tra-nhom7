@@ -50,8 +50,8 @@ class NmeaParser {
     if (n < 9 || strcmp(f[0] + 2, "RMC")) return false;
     fix.valid = f[2][0] == 'A';
     if (fix.valid) {
-      fix.lat = degrees(f[3], f[4][0] == 'S');
-      fix.lon = degrees(f[5], f[6][0] == 'W');
+      fix.lat = ddmm(f[3], f[4][0] == 'S');
+      fix.lon = ddmm(f[5], f[6][0] == 'W');
       fix.speed = atof(f[7]) / 1.94384f;
       fix.course = atof(f[8]);
     }
@@ -62,7 +62,7 @@ class NmeaParser {
   char line_[100];
   int len_ = 0;
 
-  static double degrees(const char* s, bool negative) {        // dddmm.mmmmm sang độ
+  static double ddmm(const char* s, bool negative) {        // dddmm.mmmmm sang độ
     double v = atof(s);
     int d = (int)(v / 100);
     v = d + (v - d * 100) / 60;

@@ -103,12 +103,8 @@ static void body_step(body_t *b, const float cmd[4], float wind, float windDir, 
 
 static const float GYRO_BIAS[3] = {1.2f, -0.8f, 0.5f};             // độ/s, firmware phải tự hiệu chuẩn
 
-struct chip;
 typedef struct {
-  struct chip *chip;
   uint8_t reg[256], ptr;
-  bool first;
-  void (*sample)(struct chip *, uint8_t *reg);                     // chốt số đo khi bắt đầu đọc
 } sensor_t;
 
 typedef struct chip {
@@ -120,7 +116,8 @@ typedef struct chip {
   uart_dev_t sim;
   char line[96];
   int ticks;
-  sensor_t mpu, mag, bmp;
+  sensor_t mpu, mag, bmp, *bus;                                    // bus: cảm biến đang được gọi trên I2C
+  bool first;
 } chip_t;
 
 static void put16(uint8_t *reg, int at, float v) {
@@ -184,32 +181,28 @@ static void bmp_start(chip_t *c, uint8_t ctrl) {
   reg[0xF6] = raw >> 16; reg[0xF7] = raw >> 8; reg[0xF8] = raw;
 }
 
+// Wokwi chỉ cho mỗi chip một thiết bị trên cùng cặp chân I2C, nên nhận mọi địa chỉ rồi tự chọn cảm biến
 static bool on_connect(void *user, uint32_t address, bool read) {
-  sensor_t *s = user;
-  s->first = true;
-  if (read && s->sample) s->sample(s->chip, s->reg);
+  chip_t *c = user;
+  c->bus = address == 0x68 ? &c->mpu : address == 0x1E ? &c->mag : address == 0x77 ? &c->bmp : NULL;
+  if (!c->bus) return false;
+  c->first = true;
+  if (read && c->bus == &c->mpu) sample_mpu(c, c->mpu.reg);         // chốt số đo khi bắt đầu đọc
+  if (read && c->bus == &c->mag) sample_mag(c, c->mag.reg);
   return true;
 }
 static uint8_t on_read(void *user) {
-  sensor_t *s = user;
-  return s->reg[s->ptr++];
+  chip_t *c = user;
+  return c->bus ? c->bus->reg[c->bus->ptr++] : 0xFF;
 }
 static bool on_write(void *user, uint8_t data) {
-  sensor_t *s = user;
-  if (s->first) { s->ptr = data; s->first = false; return true; }
-  uint8_t at = s->ptr++;
-  s->reg[at] = data;
-  if (s == &s->chip->bmp && at == 0xF4) bmp_start(s->chip, data);
+  chip_t *c = user;
+  if (!c->bus) return false;
+  if (c->first) { c->bus->ptr = data; c->first = false; return true; }
+  uint8_t at = c->bus->ptr++;
+  c->bus->reg[at] = data;
+  if (c->bus == &c->bmp && at == 0xF4) bmp_start(c, data);
   return true;
-}
-
-static void add_sensor(chip_t *c, sensor_t *s, uint32_t address, pin_t sda, pin_t scl,
-                       void (*sample)(chip_t *, uint8_t *)) {
-  s->chip = c;
-  s->sample = sample;
-  const i2c_config_t cfg = {.user_data = s, .address = address, .scl = scl, .sda = sda,
-                            .connect = on_connect, .read = on_read, .write = on_write};
-  i2c_init(&cfg);
 }
 
 // ---------- Nối với mạch ----------
@@ -256,10 +249,10 @@ void chip_init(void) {
     pin_watch(c->motor[i], &watch);
   }
 
-  pin_t sda = pin_init("SDA", INPUT_PULLUP), scl = pin_init("SCL", INPUT_PULLUP);
-  add_sensor(c, &c->mpu, 0x68, sda, scl, sample_mpu);
-  add_sensor(c, &c->mag, 0x1E, sda, scl, sample_mag);
-  add_sensor(c, &c->bmp, 0x77, sda, scl, NULL);
+  const i2c_config_t i2c = {.user_data = c, .address = 0,
+                            .scl = pin_init("SCL", INPUT_PULLUP), .sda = pin_init("SDA", INPUT_PULLUP),
+                            .connect = on_connect, .read = on_read, .write = on_write};
+  i2c_init(&i2c);
   c->mpu.reg[0x75] = 0x68;
   c->mag.reg[0x0A] = 'H'; c->mag.reg[0x0B] = '4'; c->mag.reg[0x0C] = '3';
   c->bmp.reg[0xD0] = 0x55;
