@@ -64,4 +64,4 @@ Tất cả là JSON. Trừ đăng nhập, mọi yêu cầu có header `Authoriza
 - `GET /api/uavs` có thêm `sim`: true khi máy chủ chạy với UAV ảo (`CHAY-DEMO.bat`).
 - `POST /api/uavs/{id}/sim` `{action}`: `person`, `obstacle`, `low_battery`, `wind` (gió 8 m/s), `gps_lost`, `clear`. Không chạy với UAV ảo thì 409.
 - Telemetry của UAV ảo có thêm `people: [{lat, lon}]` và `obstacle: {lat, lon}` hoặc null.
-- `GET /api/uavs/{id}/state` có thêm `mission`: lộ trình UAV đã nhận gần nhất hoặc null.
+- `GET /api/uavs/{id}/state` có thêm `mission`: lộ trình UAV đã nhận gần nhất, hoặc null khi UAV không còn giữ lộ trình nào (telemetry có `wpCount` bằng 0, như sau khi UAV khởi động lại).

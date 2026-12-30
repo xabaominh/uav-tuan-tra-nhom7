@@ -196,6 +196,9 @@ async def on_uav_message(tail, d):
              "alt": float(d["alt"]), "state": str(d["state"])}
         live.state, live.last_seen, live.declared = d, now, True
         store_telemetry(d)
+        if live.mission and d.get("wpCount") == 0:      # UAV vừa khởi động lại nên không còn lộ trình
+            live.mission = None
+            db.execute("DELETE FROM current_mission")
         await announce_status()
         await broadcast("telemetry", d)
     elif tail == "event":

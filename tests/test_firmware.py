@@ -83,6 +83,12 @@ def test_rejects():
     assert u.cmd("TAKEOFF")["reason"]
     assert not flying().mission(A)["ok"]
 
+def test_rejected_mission_keeps_old_route():
+    u = Uav(); assert u.mission(A)["ok"]              # A ở phía bắc
+    assert not u.mission((21.0634, 105.7879), (22.0, 105.0))["ok"]      # điểm đầu ở phía nam, điểm sau quá xa
+    assert u.cmd("TAKEOFF")["ok"]; u.until("PATROL"); u.run(10)
+    assert u.true["y"] > 5, u.true                    # vẫn bay theo lộ trình đã nhận
+
 def test_no_mission_goes_manual():
     u = Uav(); u.cmd("TAKEOFF"); u.until("MANUAL")
 

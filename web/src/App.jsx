@@ -78,6 +78,7 @@ function Dashboard() {
       if (type === 'status') setOnline(data.online)
       if (type === 'telemetry') {
         setTele(data)
+        if (data.wpCount === 0) setMission(null)   // UAV khởi động lại nên không còn lộ trình
         if (data.state !== 'IDLE') setTrack((t) => (prev === 'IDLE' ? [data] : [...t.slice(-2000), data]))
         prev = data.state
       }

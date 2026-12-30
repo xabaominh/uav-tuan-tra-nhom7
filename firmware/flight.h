@@ -80,11 +80,14 @@ class Flight {
   const char* setMission(const LatLon* pts, int n, float altitude) {
     if (state != IDLE) return "Chỉ nhận lộ trình khi UAV đang chờ";
     if (n < 1 || n > MAX_WP) return "Lộ trình phải có từ 1 đến 16 điểm";
+    float px[MAX_WP], py[MAX_WP];              // bị từ chối thì lộ trình đang giữ phải còn nguyên
     for (int i = 0; i < n; i++) {
-      wpX_[i] = (pts[i].lon - home_.lon) * M_PER_DEG * cosHome();
-      wpY_[i] = (pts[i].lat - home_.lat) * M_PER_DEG;
-      if (hypot(wpX_[i], wpY_[i]) > MISSION_RADIUS_M) return "Có điểm cách nơi xuất phát hơn 2 km";
+      px[i] = (pts[i].lon - home_.lon) * M_PER_DEG * cosHome();
+      py[i] = (pts[i].lat - home_.lat) * M_PER_DEG;
+      if (hypot(px[i], py[i]) > MISSION_RADIUS_M) return "Có điểm cách nơi xuất phát hơn 2 km";
     }
+    memcpy(wpX_, px, n * sizeof(float));
+    memcpy(wpY_, py, n * sizeof(float));
     wpCount = n;
     wp = 0;
     targetAlt_ = clampf(altitude, MIN_ALT, MAX_ALT);

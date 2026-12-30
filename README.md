@@ -110,7 +110,7 @@ Mặc định dùng broker công cộng `broker.hivemq.com` để chạy thử n
 
 ## 4. Kiểm thử logic bay
 
-22 bài thử bay: cất cánh, tuần tra, gió, tránh vật cản, mất GPS, mất kết nối, pin yếu và các tình huống khẩn cấp. Bản C++ chạy chính firmware nối với chính mã của hai khối mô phỏng, chỉ thay phần giao tiếp Wokwi bằng `tests/wokwi/wokwi-api.h`.
+23 bài thử bay: cất cánh, tuần tra, gió, tránh vật cản, mất GPS, mất kết nối, pin yếu và các tình huống khẩn cấp. Bản C++ chạy chính firmware nối với chính mã của hai khối mô phỏng, chỉ thay phần giao tiếp Wokwi bằng `tests/wokwi/wokwi-api.h`.
 
 Cần `gcc`, `g++` và mã nguồn thư viện ArduinoJson 7:
 
@@ -122,6 +122,8 @@ python tests/test_firmware.py ./sim
 ```
 
 Kiểm thử bản Python dùng cho UAV ảo, không cần cài gì: `python tests/test_firmware.py mo_phong/sim.py`
+
+Kiểm thử máy chủ, cần thư viện trong `server/requirements.txt`: `python tests/test_may_chu.py`
 
 ## Giới hạn cần nêu trong báo cáo
 
