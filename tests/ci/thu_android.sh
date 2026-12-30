@@ -3,6 +3,9 @@
 set -euo pipefail
 apk=$1
 mkdir -p anh-ci
+# avdmanager và emulator mặc định tìm máy ảo ở hai chỗ khác nhau
+export ANDROID_AVD_HOME="$HOME/.android/avd"
+mkdir -p "$ANDROID_AVD_HOME"
 python chay.py --khong-mo-web > anh-ci/may-chu.log 2>&1 &
 sdk=$ANDROID_HOME/cmdline-tools/latest/bin
 anh="system-images;android-34;google_apis;x86_64"
