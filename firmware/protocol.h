@@ -1,7 +1,7 @@
 // Đọc và ghi các bản tin JSON trao đổi qua MQTT.
 #pragma once
 #include <ArduinoJson.h>
-#include "flight.h"
+#include "uav.h"
 
 // Xử lý một bản tin tới. Trả về độ dài bản tin ack đã ghi vào `ack`, 0 nếu không cần trả lời.
 inline size_t handleMessage(Flight& f, const char* topicTail, const uint8_t* data, size_t len,
@@ -46,12 +46,14 @@ inline size_t writeTelemetry(const Flight& f, float baroAlt, char* buf, size_t c
   d["lon"] = p.lon;
   d["alt"] = roundf(f.alt * 10) / 10;
   d["baroAlt"] = roundf(baroAlt * 10) / 10;
-  d["heading"] = roundf(f.heading);
+  d["heading"] = (int)roundf(f.heading) % 360;
   d["speed"] = roundf(f.speed * 10) / 10;
   d["pitch"] = roundf(f.in.pitch * 10) / 10;
   d["roll"] = roundf(f.in.roll * 10) / 10;
   d["battery"] = roundf(f.in.battery);
   d["distance"] = roundf(f.in.distance);
+  d["gps"] = f.in.gps;
+  d["sats"] = f.in.sats;
   d["motion"] = f.in.motion;
   d["wp"] = f.wp;
   d["wpCount"] = f.wpCount;
