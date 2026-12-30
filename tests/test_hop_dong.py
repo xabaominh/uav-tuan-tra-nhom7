@@ -43,6 +43,14 @@ def dang_mo(cong):
         return s.connect_ex(("127.0.0.1", cong)) == 0
 
 
+def tim_java():
+    """java trong PATH của Windows có thể chỉ mở một tiến trình java khác, tắt nó thì máy chủ vẫn sống.
+    Hỏi nó Java thật nằm ở đâu rồi gọi thẳng."""
+    kq = subprocess.run(["java", "-XshowSettings:properties", "-version"], capture_output=True, text=True).stderr
+    nha = next(d.split("=", 1)[1].strip() for d in kq.splitlines() if d.strip().startswith("java.home ="))
+    return str(Path(nha) / "bin" / "java")
+
+
 def tat_han(tien_trinh, cong):
     """Tắt đột ngột rồi chờ cổng đóng hẳn: Windows còn nhận kết nối thêm một lúc rất ngắn sau khi tiến trình chết."""
     tien_trinh.kill()
@@ -94,7 +102,7 @@ class MayChu:
         if self.loai == "python":
             return [sys.executable, "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", str(self.cong),
                     "--log-level", "warning"]
-        return ["java", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-jar", str(self.jar),
+        return [tim_java(), "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-jar", str(self.jar),
                 f"--server.port={self.cong}"]
 
     def chay(self, **bien):

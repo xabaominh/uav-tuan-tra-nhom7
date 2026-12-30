@@ -1,6 +1,7 @@
 * text=auto
 *.bat text eol=crlf
 gradlew text eol=lf
+mvnw text eol=lf
 *.onnx binary
 *.glb binary
 web/dist/** -text linguist-generated

@@ -26,3 +26,6 @@ app/android/local.properties
 *.log
 .DS_Store
 Thumbs.db
+
+# Máy chủ Java
+server-java/target/
