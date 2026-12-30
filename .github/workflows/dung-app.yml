@@ -78,3 +78,24 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: anh-windows, path: anh-ci }
+
+  # Gom file dựng và ảnh vào một bản phát hành nháp. Bản nháp chỉ người có quyền ghi vào repo mới thấy.
+  ban-nhap:
+    needs: [android, windows]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: tep }
+      - run: |
+          cd tep
+          mkdir ../ra
+          for d in *; do (cd "$d" && zip -qr "../../ra/$d.zip" .); done
+          cd ../ra
+          gh release delete ban-dung-thu --yes || true
+          gh release create ban-dung-thu *.zip --draft --target "$GITHUB_SHA" --title "Bản dựng thử" --notes "Dựng từ $GITHUB_SHA. APK: ${{ needs.android.result }}. Windows: ${{ needs.windows.result }}."

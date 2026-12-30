@@ -6,7 +6,7 @@ mkdir -p anh-ci
 python chay.py --khong-mo-web > anh-ci/may-chu.log 2>&1 &
 sdk=$ANDROID_HOME/cmdline-tools/latest/bin
 anh="system-images;android-34;google_apis;x86_64"
-yes | "$sdk/sdkmanager" --install "$anh" emulator platform-tools > /dev/null
+{ yes || true; } 2> /dev/null | "$sdk/sdkmanager" --install "$anh" emulator platform-tools > /dev/null
 echo no | "$sdk/avdmanager" create avd -n thu -k "$anh" -d pixel_6 --force
 "$ANDROID_HOME/emulator/emulator" -avd thu -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > anh-ci/may-ao.log 2>&1 &
 adb=$ANDROID_HOME/platform-tools/adb

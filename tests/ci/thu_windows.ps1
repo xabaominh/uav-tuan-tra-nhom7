@@ -1,5 +1,6 @@
 # Chạy CHAY-DEMO.bat như người dùng bấm đúp, mở bản desktop, đăng nhập và chụp màn hình.
 $ErrorActionPreference = "Stop"
+$env:PYTHONUTF8 = "1"
 New-Item -ItemType Directory -Force anh-ci | Out-Null
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"

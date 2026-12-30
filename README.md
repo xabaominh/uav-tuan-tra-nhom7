@@ -13,7 +13,7 @@
 
 ## 0. Chạy nhanh trên một máy Windows
 
-1. Cài Python 3.10 trở lên (bản 64-bit) từ https://www.python.org/downloads/, tích ô **Add python.exe to PATH**.
+1. Cài Python từ 3.10 đến 3.14 (bản 64-bit) từ https://www.python.org/downloads/, tích ô **Add python.exe to PATH**.
 2. Bấm đúp **`CHAY-DEMO.bat`**. Lần đầu cần mạng để cài thư viện, mất vài phút.
 3. Trình duyệt tự mở http://localhost:8000. Tài khoản và mật khẩu in trong cửa sổ đen. Giữ cửa sổ này mở; bấm Ctrl+C để tắt.
 

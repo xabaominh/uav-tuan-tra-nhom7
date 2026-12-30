@@ -46,6 +46,8 @@ def cai_thu_vien():
         if kq.returncode:
             du = False
             print("Chưa cài được phần nhận diện người. Hệ thống vẫn chạy, camera vẫn có hình.")
+            if sys.version_info >= (3, 15):
+                print("Phần này cần Python 3.14 trở xuống. Cài thêm Python 3.14 rồi chạy lại.")
     if du:
         dau.write_text(ma)
 
