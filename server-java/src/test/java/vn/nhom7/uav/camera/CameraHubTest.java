@@ -14,7 +14,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import vn.nhom7.uav.Fakes.FakePeer;
-import vn.nhom7.uav.live.Rig;
+import vn.nhom7.uav.service.impl.Rig;
 import vn.nhom7.uav.ws.SocketHealth;
 
 class CameraHubTest {

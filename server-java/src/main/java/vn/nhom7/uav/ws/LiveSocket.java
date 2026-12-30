@@ -8,19 +8,19 @@ import org.springframework.web.socket.PongMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.AbstractWebSocketHandler;
 import vn.nhom7.uav.camera.CameraHub;
-import vn.nhom7.uav.live.LiveState;
+import vn.nhom7.uav.service.UavStateService;
 
 /** /ws: số liệu, cảnh báo và kết quả lệnh cho website, app và desktop. */
 @Component
 class LiveSocket extends AbstractWebSocketHandler {
     private static final int GONE = 1011;
 
-    private final LiveState live;
+    private final UavStateService live;
     private final Broadcaster broadcaster;
     private final CameraHub camera;
     private final SocketHealth health;
 
-    LiveSocket(LiveState live, Broadcaster broadcaster, CameraHub camera, SocketHealth health) {
+    LiveSocket(UavStateService live, Broadcaster broadcaster, CameraHub camera, SocketHealth health) {
         this.live = live;
         this.broadcaster = broadcaster;
         this.camera = camera;

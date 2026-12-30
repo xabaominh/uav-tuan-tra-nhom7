@@ -118,6 +118,17 @@ python chay.py --java --wokwi    thay cho CHAY-WOKWI.bat
 - Điện thoại không kết nối được thì cho phép Java qua tường lửa Windows.
 - Chạy từ IntelliJ: mở `server-java/`, chọn JDK 21, chạy lớp `UavServer`. Cần có `server/.env` trước.
 
+Mã nằm trong `server-java/src/main/java/vn/nhom7/uav/`, chia theo lớp:
+
+| Gói | Việc |
+|---|---|
+| `controller/` | Nhận yêu cầu REST, gọi service, trả kết quả |
+| `service/`, `service/impl/` | Interface và phần xử lý |
+| `repository/` | Toàn bộ câu SQL, và phần mở tệp SQLite |
+| `entity/` | Dữ liệu: lộ trình, chuyến bay, telemetry, cảnh báo, lệnh, phiên |
+| `config/`, `exception/`, `schedule/` | Cấu hình web và kiểm tra đăng nhập, lỗi trả về, việc chạy mỗi 2 giây |
+| `mqtt/`, `ws/`, `camera/` | Kết nối với UAV, WebSocket với phần mềm, luồng camera và nhận diện người |
+
 ## 3. Đổi sang broker riêng
 
 Mặc định dùng broker công cộng `broker.hivemq.com` để chạy thử ngay. Broker này không có mật khẩu, nên trước khi nộp nên đổi sang HiveMQ Cloud: tạo cluster và tài khoản, sau đó sửa cả hai nơi:

@@ -9,7 +9,7 @@ import org.springframework.context.support.GenericApplicationContext;
 
 /**
  * Máy chủ UAV tuần tra: REST và WebSocket cho website, app, desktop; MQTT với UAV; SQLite để lưu trữ.
- * Mô tả API: xem API-APP.md. Cơ sở dữ liệu do {@link vn.nhom7.uav.store.Database} tự mở.
+ * Mô tả API: xem API-APP.md. Cơ sở dữ liệu do {@link vn.nhom7.uav.repository.Database} tự mở.
  */
 @SpringBootApplication(exclude = DataSourceAutoConfiguration.class)
 public class UavServer {

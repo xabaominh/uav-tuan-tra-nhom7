@@ -8,22 +8,22 @@ import org.springframework.http.server.ServletServerHttpRequest;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.WebSocketHandler;
 import org.springframework.web.socket.server.HandshakeInterceptor;
-import vn.nhom7.uav.auth.SessionStore;
+import vn.nhom7.uav.service.AuthService;
 
 /** Trình duyệt không gắn được header vào WebSocket nên token nằm ở ?token=. Sai thì 403 ngay lúc bắt tay. */
 @Component
 public class TokenCheck implements HandshakeInterceptor {
-    private final SessionStore sessions;
+    private final AuthService auth;
 
-    TokenCheck(SessionStore sessions) {
-        this.sessions = sessions;
+    TokenCheck(AuthService auth) {
+        this.auth = auth;
     }
 
     @Override
     public boolean beforeHandshake(ServerHttpRequest request, ServerHttpResponse response, WebSocketHandler handler,
                                    Map<String, Object> attributes) {
         String token = ((ServletServerHttpRequest) request).getServletRequest().getParameter("token");
-        if (sessions.find(token).isPresent()) {
+        if (auth.find(token).isPresent()) {
             return true;
         }
         response.setStatusCode(HttpStatus.FORBIDDEN);

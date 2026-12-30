@@ -7,8 +7,8 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.stereotype.Component;
-import vn.nhom7.uav.live.AlertService;
-import vn.nhom7.uav.live.LiveState;
+import vn.nhom7.uav.service.AlertService;
+import vn.nhom7.uav.service.UavStateService;
 import vn.nhom7.uav.ws.Broadcaster;
 import vn.nhom7.uav.ws.Peer;
 import vn.nhom7.uav.ws.SocketHealth;
@@ -67,15 +67,15 @@ public class CameraHub {
         }
     }
 
-    private final LiveState live;
+    private final UavStateService live;
     private final Broadcaster broadcaster;
     private final SocketHealth health;
     private final AlertService alerts;
     private final PersonDetector detector;                          // null thì camera vẫn chạy, chỉ không nhận diện
     private final Map<Peer, Viewer> viewers = new ConcurrentHashMap<>();
-    private volatile Source source;                                 // chỉ đổi trong khóa của LiveState
+    private volatile Source source;                                 // chỉ đổi trong khóa của UavStateService
 
-    public CameraHub(LiveState live, Broadcaster broadcaster, SocketHealth health, AlertService alerts,
+    public CameraHub(UavStateService live, Broadcaster broadcaster, SocketHealth health, AlertService alerts,
                      Optional<PersonDetector> detector) {
         this.live = live;
         this.broadcaster = broadcaster;

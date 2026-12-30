@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.stereotype.Component;
 import vn.nhom7.uav.Times;
-import vn.nhom7.uav.live.Beat;
+import vn.nhom7.uav.schedule.Beat;
 
 /**
  * Tìm các kết nối chết mà không kịp báo, như laptop ngủ hay mất WiFi. Tomcat không tự hỏi thăm,

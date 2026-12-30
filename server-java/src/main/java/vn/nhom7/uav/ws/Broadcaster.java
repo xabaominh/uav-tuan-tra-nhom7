@@ -81,7 +81,7 @@ public class Broadcaster {
         }
     }
 
-    /** Chỉ xếp hàng rồi trả về ngay, nên được gọi trong lúc giữ khóa của LiveState. */
+    /** Chỉ xếp hàng rồi trả về ngay, nên được gọi trong lúc giữ khóa của UavStateService. */
     public void broadcast(String type, Object data) {
         String text = message(type, data);
         for (Page page : pages.values()) {
