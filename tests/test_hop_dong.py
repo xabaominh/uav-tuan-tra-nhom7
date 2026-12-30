@@ -43,6 +43,13 @@ def dang_mo(cong):
         return s.connect_ex(("127.0.0.1", cong)) == 0
 
 
+def tat_han(tien_trinh, cong):
+    """Tắt đột ngột rồi chờ cổng đóng hẳn: Windows còn nhận kết nối thêm một lúc rất ngắn sau khi tiến trình chết."""
+    tien_trinh.kill()
+    tien_trinh.wait()
+    cho(lambda: not dang_mo(cong))
+
+
 def cho(viec, giay=5, nhip=0.05):
     """Chờ tới khi viec() trả về giá trị đúng rồi trả lại giá trị đó. Hết giờ thì trả về lần thử cuối."""
     het = time.monotonic() + giay
@@ -70,8 +77,7 @@ class Broker:
         assert cho(lambda: dang_mo(self.cong), 20), "broker không mở được"
 
     def tat(self):
-        self.tien_trinh.kill()
-        self.tien_trinh.wait()
+        tat_han(self.tien_trinh, self.cong)
 
 
 class MayChu:
@@ -99,14 +105,16 @@ class MayChu:
 
     def mo(self, **bien):
         self.chay(**bien)
-        cho(lambda: dang_mo(self.cong) or self.tien_trinh.poll() is not None, 40)
-        assert self.tien_trinh.poll() is None and dang_mo(self.cong), "máy chủ không mở được:\n" + self.doc_nhat_ky()
+        bat_dau = time.monotonic()
+        mo = cho(lambda: dang_mo(self.cong) or self.tien_trinh.poll() is not None, 40)
+        assert mo and self.tien_trinh.poll() is None, (
+            f"máy chủ không mở được sau {time.monotonic() - bat_dau:.1f} giây, mã thoát {self.tien_trinh.poll()}:\n"
+            + self.doc_nhat_ky())
 
     def tat(self):
         """Tắt đột ngột, vì dữ liệu phải còn cả khi máy chủ không kịp dọn dẹp."""
         if self.tien_trinh:
-            self.tien_trinh.kill()
-            self.tien_trinh.wait()
+            tat_han(self.tien_trinh, self.cong)
             self.nhat_ky.close()
 
     def doc_nhat_ky(self):
