@@ -23,25 +23,26 @@ import vn.nhom7.uav.store.MissionStore;
 import vn.nhom7.uav.ws.Broadcaster;
 
 /** Phần xử lý của máy chủ với cơ sở dữ liệu thật, còn UAV, trang web và đồng hồ là giả. */
-class Rig implements AutoCloseable {
+public class Rig implements AutoCloseable {
     static final Session ADMIN = new Session("a", "admin", 0);
 
     final Settings settings;
-    final MutableClock clock = new MutableClock();
+    public final MutableClock clock = new MutableClock();
     final FakeUavLink link = new FakeUavLink();
     final FakePeer page = new FakePeer();
     final Database db;
-    final LiveState live;
+    public final Broadcaster broadcaster;
+    public final LiveState live;
     final MissionStore missions;
     final CommandService commands;
     final FlightRecorder flights;
-    final AlertService alerts;
+    public final AlertService alerts;
     final UavMessageHandler handler;
 
-    Rig(Path dir) {
+    public Rig(Path dir) {
         settings = TestSettings.in(dir);
         db = new Database(settings);
-        Broadcaster broadcaster = new Broadcaster(settings, Fakes.JSON);
+        broadcaster = new Broadcaster(settings, Fakes.JSON);
         broadcaster.add(page, List.of());
         live = new LiveState(settings, clock);
         missions = new MissionStore(db, Fakes.JSON, clock);
@@ -56,7 +57,7 @@ class Rig implements AutoCloseable {
     }
 
     /** Telemetry của UAV đang đậu, trừ các trường ghi trong more. */
-    void telemetry(Map<String, Object> more) {
+    public void telemetry(Map<String, Object> more) {
         ObjectNode d = Fakes.JSON.createObjectNode().put("state", "IDLE").put("lat", 21.0639).put("lon", 105.7879)
                 .put("alt", 0).put("battery", 100).put("distance", 400).put("wp", 0);
         more.forEach((k, v) -> d.set(k, Fakes.JSON.valueToTree(v)));
@@ -67,7 +68,7 @@ class Rig implements AutoCloseable {
         telemetry(Map.of());
     }
 
-    List<JsonNode> pageHears(String type, int count) {
+    public List<JsonNode> pageHears(String type, int count) {
         await().atMost(2, SECONDS).until(() -> page.texts(type).size() >= count);
         return page.texts(type);
     }
