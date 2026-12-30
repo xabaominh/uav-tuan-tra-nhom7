@@ -24,6 +24,7 @@ const tenCanhBao = {
   'LOW_BATTERY': 'Pin yếu',
   'CRASH': 'Va chạm hoặc lật',
   'LINK_LOST': 'Mất kết nối',
+  'GPS_LOST': 'Mất GPS',
   'EMERGENCY': 'Dừng khẩn cấp',
   'MISSION_DONE': 'Tuần tra xong',
 };

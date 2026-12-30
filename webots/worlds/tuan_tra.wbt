@@ -237,7 +237,7 @@ DEF VAT_CAN Pose {
       }
       geometry Cylinder {
         height 60
-        radius 0.35
+        radius 1
       }
     }
   ]

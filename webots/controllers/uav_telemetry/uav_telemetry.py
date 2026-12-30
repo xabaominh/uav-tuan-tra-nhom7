@@ -259,9 +259,13 @@ class Scene:
                 place = [*people[i], 1.27] if i < len(people) else HIDDEN
                 node.getField("translation").setSFVec3f(place)
 
-        blocked = flying(state) and state.get("distance", 400) < 80
-        self.obstacle.getField("translation").setSFVec3f(
-            [*ahead(2.5), state["alt"] / 2] if blocked else HIDDEN)
+        # UAV ảo gửi vị trí vật cản. Mạch Wokwi chỉ có số đo của HC-SR04, nên đặt vật cản ở đúng khoảng cách đó
+        blocked = None
+        if flying(state) and state.get("obstacle"):
+            blocked = to_metres(state["obstacle"])
+        elif flying(state) and "obstacle" not in state and state.get("distance", 400) < 400:
+            blocked = ahead(state["distance"] / 100 + 1)
+        self.obstacle.getField("translation").setSFVec3f([*blocked, state["alt"] / 2] if blocked else HIDDEN)
         self.map.place(route, self.people)
 
 

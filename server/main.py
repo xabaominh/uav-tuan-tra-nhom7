@@ -387,7 +387,7 @@ async def assign_mission(body: MissionRef, s=Depends(session)):
 
 
 class Situation(BaseModel):
-    action: Literal["person", "obstacle", "low_battery", "clear"]
+    action: Literal["person", "obstacle", "low_battery", "wind", "gps_lost", "clear"]
 
 
 @app.post("/api/uavs/{uav_id}/sim", dependencies=[Depends(check_uav)])

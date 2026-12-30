@@ -20,20 +20,6 @@
       }
     },
     {
-      "type": "wokwi-mpu6050",
-      "id": "mpu",
-      "top": -110,
-      "left": -300,
-      "attrs": {}
-    },
-    {
-      "type": "board-bmp180",
-      "id": "bmp",
-      "top": 30,
-      "left": -300,
-      "attrs": {}
-    },
-    {
       "type": "wokwi-hc-sr04",
       "id": "sonar",
       "top": 150,
@@ -140,6 +126,20 @@
       "top": 205,
       "left": 300,
       "attrs": {}
+    },
+    {
+      "type": "chip-than-uav",
+      "id": "than",
+      "top": -130,
+      "left": -450,
+      "attrs": {}
+    },
+    {
+      "type": "chip-gps-neo6m",
+      "id": "gps",
+      "top": 30,
+      "left": -450,
+      "attrs": {}
     }
   ],
   "connections": [
@@ -162,55 +162,7 @@
       []
     ],
     [
-      "mpu:SDA",
-      "esp:21",
-      "blue",
-      []
-    ],
-    [
-      "mpu:SCL",
-      "esp:22",
-      "green",
-      []
-    ],
-    [
-      "mpu:GND",
-      "esp:GND.1",
-      "black",
-      []
-    ],
-    [
-      "bmp:SDA",
-      "esp:21",
-      "blue",
-      []
-    ],
-    [
-      "bmp:SCL",
-      "esp:22",
-      "green",
-      []
-    ],
-    [
-      "bmp:GND",
-      "esp:GND.1",
-      "black",
-      []
-    ],
-    [
       "oled:VCC",
-      "esp:3V3",
-      "orange",
-      []
-    ],
-    [
-      "mpu:VCC",
-      "esp:3V3",
-      "orange",
-      []
-    ],
-    [
-      "bmp:VCC",
       "esp:3V3",
       "orange",
       []
@@ -417,6 +369,78 @@
       "esp:RX",
       "$serialMonitor:TX",
       "",
+      []
+    ],
+    [
+      "than:SDA",
+      "esp:21",
+      "blue",
+      []
+    ],
+    [
+      "than:SCL",
+      "esp:22",
+      "green",
+      []
+    ],
+    [
+      "than:VCC",
+      "esp:3V3",
+      "orange",
+      []
+    ],
+    [
+      "than:GND",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "than:M1",
+      "esp:25",
+      "gold",
+      []
+    ],
+    [
+      "than:M2",
+      "esp:26",
+      "gold",
+      []
+    ],
+    [
+      "than:M3",
+      "esp:27",
+      "gold",
+      []
+    ],
+    [
+      "than:M4",
+      "esp:13",
+      "gold",
+      []
+    ],
+    [
+      "than:SIM",
+      "gps:SIM",
+      "gray",
+      []
+    ],
+    [
+      "gps:TX",
+      "esp:18",
+      "magenta",
+      []
+    ],
+    [
+      "gps:VCC",
+      "esp:3V3",
+      "orange",
+      []
+    ],
+    [
+      "gps:GND",
+      "esp:GND.1",
+      "black",
       []
     ]
   ],

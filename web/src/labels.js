@@ -10,4 +10,4 @@ export const LEVEL = { info: 'Thông tin', warning: 'Cảnh báo', critical: 'Ng
 export const time = (ts) => (ts ? new Date(ts * 1000).toLocaleString('vi-VN') : '')
 export const SOURCE = { '3d': 'Camera mô phỏng', webots: 'Camera mô phỏng Webots', webcam: 'Webcam', video: 'Video có sẵn' }
 export const FOUND_BY = { pir: 'Do cảm biến PIR', camera: 'Do camera', 'pir+camera': 'Cả PIR và camera' }
-export const SITUATION = { person: 'Thả người phía trước', obstacle: 'Tạo vật cản', low_battery: 'Làm pin yếu', clear: 'Xóa tình huống' }
+export const SITUATION = { person: 'Thả người phía trước', obstacle: 'Tạo vật cản', low_battery: 'Làm pin yếu', wind: 'Gió mạnh 8 m/s', gps_lost: 'Mất sóng GPS', clear: 'Xóa tình huống' }

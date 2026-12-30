@@ -198,7 +198,7 @@ class World {
 
   buildObstacle() {
     this.obstacle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.35, 0.35, 1, 12).translate(0, 0.5, 0),
+      new THREE.CylinderGeometry(1, 1, 1, 20).translate(0, 0.5, 0),
       new THREE.MeshLambertMaterial({ color: '#d2542c' }))
     this.obstacle.castShadow = true
     this.obstacle.visible = false
@@ -237,9 +237,10 @@ class World {
     else if (t.motion && !this.motion) this.setPeople([ahead(Math.max(6, next.y))])
     this.motion = t.motion
 
-    this.obstacle.visible = this.flying && t.distance < 80
+    // UAV ảo gửi vị trí vật cản. Mạch Wokwi chỉ có số đo của HC-SR04, nên đặt vật cản ở đúng khoảng cách đó
+    this.obstacle.visible = this.flying && (t.obstacle ? true : t.obstacle === undefined && t.distance < 400)
     if (this.obstacle.visible) {
-      const p = ahead(2.5)
+      const p = t.obstacle ? toScene(t.obstacle) : ahead(t.distance / 100 + 1)
       this.obstacle.position.set(p.x, 0, p.z)
       this.obstacle.scale.y = next.y + 1.5
     }

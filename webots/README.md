@@ -12,7 +12,7 @@ Kéo chuột để xoay góc nhìn, lăn chuột để phóng to. Góc nhìn t�
 
 ## Cần biết
 
-- Vị trí UAV do firmware hoặc UAV ảo tính. Webots chỉ hiển thị, không mô phỏng lực bay. Hình chậm hơn telemetry khoảng 1 giây vì phải nội suy giữa hai bản tin.
+- Vị trí UAV lấy từ telemetry (firmware ước lượng từ GPS và cảm biến). Webots chỉ hiển thị, không mô phỏng lực bay. Hình chậm hơn telemetry khoảng 1 giây vì phải nội suy giữa hai bản tin.
 - Camera là camera mô phỏng, không phải camera gắn trên ESP32.
 - Webots giành quyền phát camera khi mới mở. Tắt Webots thì camera ảo trên website phát lại.
 - Nhà và cây lấy từ `canh.json`, cùng vị trí với cảnh 3D trên website.

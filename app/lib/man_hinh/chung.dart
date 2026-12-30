@@ -144,7 +144,7 @@ List<Widget> cacOSoLieu(DuLieuBay? d) => [
   OSoLieu(
     'Vật cản',
     d == null ? '--' : '${d.khoangCach.round()} cm',
-    mau: d != null && d.khoangCach < 50 ? mauMucDo('critical') : null,
+    mau: d != null && d.khoangCach < 80 ? mauMucDo('critical') : null,
   ),
 ];
 

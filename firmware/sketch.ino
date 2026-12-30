@@ -1,24 +1,23 @@
 // UAV tuần tra thông minh - firmware ESP32 (mô phỏng trên Wokwi)
 //
-// Tác vụ bay chạy riêng trên lõi 0: đọc cảm biến, cập nhật logic bay, điều khiển động cơ.
-// loop() chạy trên lõi 1 và chỉ lo mạng. Nhờ vậy khi mạng treo, quy tắc an toàn vẫn chạy.
+// Lõi 0: tác vụ bay, đúng 50 lần mỗi giây. Đọc GPS, MPU6050, la bàn, áp suất, giữ thăng bằng, xuất PWM.
+// Lõi 1: tác vụ ngoại vi (HC-SR04, pin, PIR, màn hình, còi) và loop() lo mạng.
+// Nhờ vậy khi mạng hoặc màn hình bị chậm, UAV vẫn giữ được thăng bằng và quy tắc an toàn vẫn chạy.
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <Wire.h>
 #include <PubSubClient.h>
-#include <ESP32Servo.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
-#include <Adafruit_BMP085.h>
-#include <Adafruit_MPU6050.h>
 #include <esp_timer.h>
 #include "config.h"
 #include "protocol.h"
 
 const int PIN_MOTOR[4] = {25, 26, 27, 13};
 const int PIN_TRIG = 32, PIN_ECHO = 33, PIN_PIR = 19, PIN_BATT = 34;
-const int PIN_BUZZER = 23, PIN_LED_RED = 16, PIN_LED_GREEN = 17, PIN_ESTOP = 4;
-const uint32_t FLIGHT_MS = 100, TELEMETRY_MS = 1000, OLED_MS = 500, RETRY_MS = 3000;
+const int PIN_BUZZER = 23, PIN_LED_RED = 16, PIN_LED_GREEN = 17, PIN_ESTOP = 4, PIN_GPS_RX = 18;
+const uint32_t CONTROL_MS = 20, PERIPHERAL_MS = 100, TELEMETRY_MS = 1000, OLED_MS = 500, RETRY_MS = 3000;
+const int PWM_HZ = 50, PWM_BITS = 14;
 const uint32_t HEARTBEAT_MS = 5000;   // máy chủ gửi nhịp mỗi 2 giây, im lâu hơn mức này thì coi là mất kết nối
 
 #if MQTT_TLS
@@ -27,15 +26,14 @@ WiFiClientSecure net;
 WiFiClient net;
 #endif
 PubSubClient mqtt(net);
-Servo motor[4];
-Adafruit_SSD1306 oled(128, 64, &Wire, -1);
-Adafruit_BMP085 bmp;
-Adafruit_MPU6050 mpu;
-bool hasOled, hasBmp, hasMpu;
+Adafruit_SSD1306 oled(128, 64, &Wire, -1, 400000, 400000);
+Sensors<TwoWire> sensors(Wire);
+bool hasOled;
 
-Flight flight({HOME_LAT, HOME_LON});
-SemaphoreHandle_t lock;          // bảo vệ `flight` và `baroAlt`
-float baroAlt = 0, groundPa = 101325;
+Uav uav({HOME_LAT, HOME_LON});
+Flight& flight = uav.flight;
+Inputs slow;                     // số đo của tác vụ ngoại vi
+SemaphoreHandle_t lock;          // bảo vệ `uav` và `slow`
 volatile bool linkUp = false;    // nối được broker và máy chủ còn sống
 uint32_t lastBeat = 0;           // 0: chưa nghe thấy máy chủ lần nào
 volatile bool buzzing = false;
@@ -66,23 +64,23 @@ float readDistance() {
   return us ? us / 58.0f : 400;
 }
 
-Inputs readInputs() {
-  Inputs in;
-  in.battery = analogRead(PIN_BATT) * 100.0f / 4095;
-  in.distance = readDistance();
-  in.motion = digitalRead(PIN_PIR);
-  in.estop = digitalRead(PIN_ESTOP) == LOW;
-  in.link = linkUp;
-  if (hasMpu) {
-    sensors_event_t a, g, t;
-    mpu.getEvent(&a, &g, &t);
-    float ax = a.acceleration.x, ay = a.acceleration.y, az = a.acceleration.z;
-    float len = sqrtf(ax * ax + ay * ay + az * az);
-    in.pitch = atan2f(-ax, sqrtf(ay * ay + az * az)) * RAD_TO_DEG;
-    in.roll = atan2f(ay, az) * RAD_TO_DEG;
-    if (len > 0.1f) in.tilt = acosf(constrain(az / len, -1.0f, 1.0f)) * RAD_TO_DEG;
-  }
-  return in;
+// Xung điều khiển ESC: 1000 µs là dừng, 2000 µs là hết ga
+void motorBegin(int i) {
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcAttach(PIN_MOTOR[i], PWM_HZ, PWM_BITS);
+#else
+  ledcSetup(i, PWM_HZ, PWM_BITS);
+  ledcAttachPin(PIN_MOTOR[i], i);
+#endif
+}
+
+void motorWrite(int i, int us) {
+  uint32_t duty = (uint32_t)us * PWM_HZ * (1 << PWM_BITS) / 1000000;
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcWrite(PIN_MOTOR[i], duty);
+#else
+  ledcWrite(i, duty);
+#endif
 }
 
 void drawOled(const Flight& f) {
@@ -93,38 +91,57 @@ void drawOled(const Flight& f) {
   oled.println(stateName(f.state));
   oled.setTextSize(1);
   oled.printf("\nPin %.0f%%  Cao %.1fm\n", f.in.battery, f.alt);
-  oled.printf("Vat can %.0fcm\n", f.in.distance);
-  oled.printf("Diem %d/%d\n", f.wp, f.wpCount);
-  oled.printf("Mang %s", linkUp ? "OK" : "MAT");
+  if (f.in.gps) oled.printf("GPS %d ve tinh\n", f.in.sats); else oled.println("GPS MAT");
+  oled.printf("Nghieng %.0f/%.0f do\n", f.in.roll, f.in.pitch);
+  oled.printf("Diem %d/%d  Mang %s", f.wp, f.wpCount, linkUp ? "OK" : "MAT");
   oled.display();
 }
 
+// Mỗi 20 ms: đọc cảm biến, định vị, logic bay, giữ thăng bằng, xuất PWM
 void flightTask(void*) {
   TickType_t wake = xTaskGetTickCount();
-  uint32_t last = millis(), lastOled = 0;
+  uint32_t last = micros();
   for (;;) {
-    Inputs in = readInputs();
-    float baro = hasBmp ? bmp.readAltitude(groundPa) : 0;
-    uint32_t now = millis();
-    int power[4];
-    State state;
+    vTaskDelayUntil(&wake, pdMS_TO_TICKS(CONTROL_MS));
+    uint32_t now = micros();
+    float dt = constrain((now - last) / 1e6f, 0.005f, 0.06f);
+    last = now;
+    SensorData data = sensors.poll(dt);
+    int us[4];
+    {
+      Guard g;
+      while (Serial2.available()) uav.gpsByte(Serial2.read());
+      Inputs in = slow;
+      in.estop = digitalRead(PIN_ESTOP) == LOW;
+      in.link = linkUp;
+      uav.step(data, in, dt);
+      memcpy(us, uav.us, sizeof us);
+    }
+    for (int i = 0; i < 4; i++) motorWrite(i, us[i]);
+  }
+}
+
+// Mỗi 100 ms: cảm biến không dùng để giữ thăng bằng, đèn, còi và màn hình
+void peripheralTask(void*) {
+  uint32_t lastOled = 0;
+  for (;;) {
+    float distance = readDistance();
+    float battery = analogRead(PIN_BATT) * 100.0f / 4095;
+    bool motion = digitalRead(PIN_PIR);
     Flight view({HOME_LAT, HOME_LON});
     {
       Guard g;
-      flight.update(in, (now - last) / 1000.0f);
-      flight.motors(power);
-      state = flight.state;
-      baroAlt = baro;
+      slow.distance = distance;
+      slow.battery = battery;
+      slow.motion = motion;
       view = flight;
     }
-    last = now;
-    for (int i = 0; i < 4; i++) motor[i].write(power[i]);
-    bool alarm = state == EMERGENCY || in.motion;
+    bool alarm = view.state == EMERGENCY || motion;
     buzzing = alarm;
-    digitalWrite(PIN_LED_RED, alarm || state == AVOID);
+    digitalWrite(PIN_LED_RED, alarm || view.state == AVOID);
     digitalWrite(PIN_LED_GREEN, linkUp);
-    if (now - lastOled >= OLED_MS) { lastOled = now; drawOled(view); }
-    vTaskDelayUntil(&wake, pdMS_TO_TICKS(FLIGHT_MS));
+    if (millis() - lastOled >= OLED_MS) { lastOled = millis(); drawOled(view); }
+    delay(PERIPHERAL_MS);
   }
 }
 
@@ -177,7 +194,11 @@ void publishAll() {
   last = millis();
   {
     Guard g;
-    writeTelemetry(flight, baroAlt, buf, sizeof buf);
+    writeTelemetry(flight, uav.nav.baroAlt, buf, sizeof buf);
+    LatLon p = flight.pos();
+    Serial.printf("%-9s GPS %s %d ve tinh %.6f, %.6f | cao %.1f m | nghieng %.1f/%.1f do | ga %d %d %d %d us\n",
+                  stateName(flight.state), flight.in.gps ? "OK " : "MAT", flight.in.sats, p.lat, p.lon, flight.alt,
+                  flight.in.roll, flight.in.pitch, uav.us[0], uav.us[1], uav.us[2], uav.us[3]);
   }
   mqtt.publish(topic("telemetry").c_str(), buf);
 }
@@ -193,17 +214,16 @@ void setup() {
   pinMode(PIN_LED_RED, OUTPUT);
   pinMode(PIN_LED_GREEN, OUTPUT);
   for (int i = 0; i < 4; i++) {
-    motor[i].setPeriodHertz(50);
-    motor[i].attach(PIN_MOTOR[i], 500, 2400);
+    motorBegin(i);
+    motorWrite(i, MOTOR_STOP_US);
   }
+  Serial2.begin(38400, SERIAL_8N1, PIN_GPS_RX, -1);
 
-  Wire.begin(21, 22);
+  Wire.begin(21, 22, 400000);
   hasOled = oled.begin(SSD1306_SWITCHCAPVCC, 0x3C);
-  hasBmp = bmp.begin();
-  hasMpu = mpu.begin();
+  sensors.begin();
   if (hasOled) oled.setTextColor(SSD1306_WHITE);
-  if (hasBmp) groundPa = bmp.readPressure();
-  Serial.printf("OLED %d, BMP180 %d, MPU6050 %d\n", hasOled, hasBmp, hasMpu);
+  Serial.printf("OLED %d, MPU6050 %d, HMC5883L %d, BMP180 %d\n", hasOled, sensors.mpu, sensors.mag, sensors.bmp);
 
   const esp_timer_create_args_t args = {.callback = buzzerTick, .name = "buzzer"};
   esp_timer_handle_t timer;
@@ -219,7 +239,8 @@ void setup() {
   mqtt.setBufferSize(2048);
   mqtt.setCallback(onMessage);
 
-  xTaskCreatePinnedToCore(flightTask, "flight", 8192, nullptr, 2, nullptr, 0);
+  xTaskCreatePinnedToCore(flightTask, "flight", 8192, nullptr, 5, nullptr, 0);
+  xTaskCreatePinnedToCore(peripheralTask, "peripheral", 8192, nullptr, 1, nullptr, 1);
 }
 
 void loop() {

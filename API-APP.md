@@ -16,8 +16,8 @@ Tất cả là JSON. Trừ đăng nhập, mọi yêu cầu có header `Authoriza
 
 ## Tin WebSocket: `{type, uav, data}`
 
-- `telemetry`: `{ts, lat, lon, alt, roll, pitch, heading, speed, battery, distance, state, baroAlt, motion, wp, wpCount}`. `ts` là giây Unix, `alt` mét, góc độ, `battery` 0-100, `distance` cm.
-- `alert`: `{id, ts, kind, level, lat, lon, message, acked}`. `kind`: INTRUDER, OBSTACLE, LOW_BATTERY, CRASH, LINK_LOST, EMERGENCY, MISSION_DONE. `level`: info, warning, critical.
+- `telemetry`: `{ts, lat, lon, alt, roll, pitch, heading, speed, battery, distance, state, baroAlt, gps, sats, motion, wp, wpCount}`. `ts` là giây Unix, `alt` mét, góc độ, `battery` 0-100, `distance` cm. `gps` là true khi có tín hiệu, `sats` là số vệ tinh.
+- `alert`: `{id, ts, kind, level, lat, lon, message, acked}`. `kind`: INTRUDER, OBSTACLE, LOW_BATTERY, CRASH, LINK_LOST, EMERGENCY, MISSION_DONE, GPS_LOST, AVOID_TIMEOUT, GEOFENCE. `level`: info, warning, critical.
 - `status`: `{online}`
 - `ack`: `{cmd_id, ok, reason}`
 
@@ -62,6 +62,6 @@ Tất cả là JSON. Trừ đăng nhập, mọi yêu cầu có header `Authoriza
 ## UAV ảo
 
 - `GET /api/uavs` có thêm `sim`: true khi máy chủ chạy với UAV ảo (`CHAY-DEMO.bat`).
-- `POST /api/uavs/{id}/sim` `{action}`: `person`, `obstacle`, `low_battery`, `clear`. Không chạy với UAV ảo thì 409.
-- Telemetry của UAV ảo có thêm `people: [{lat, lon}]`.
+- `POST /api/uavs/{id}/sim` `{action}`: `person`, `obstacle`, `low_battery`, `wind` (gió 8 m/s), `gps_lost`, `clear`. Không chạy với UAV ảo thì 409.
+- Telemetry của UAV ảo có thêm `people: [{lat, lon}]` và `obstacle: {lat, lon}` hoặc null.
 - `GET /api/uavs/{id}/state` có thêm `mission`: lộ trình UAV đã nhận gần nhất hoặc null.

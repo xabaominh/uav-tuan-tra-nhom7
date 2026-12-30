@@ -1,5 +1,7 @@
-"""Kiểm thử logic bay. Chạy: python test_firmware.py <sim biên dịch từ sim.cpp, hoặc ../mo_phong/sim.py>"""
+"""Kiểm thử bay trong mô phỏng vật lý: thân UAV có quán tính, gió, nhiễu cảm biến; vị trí lấy từ GPS.
+Chạy: python test_firmware.py <sim biên dịch từ sim.cpp, hoặc ../mo_phong/sim.py> [tên bài, nếu chỉ chạy vài bài]"""
 import json
+import math
 import subprocess
 import sys
 
@@ -10,19 +12,26 @@ class Uav:
     def __init__(self):
         cmd = [sys.executable, sys.argv[1]] if sys.argv[1].endswith(".py") else [sys.argv[1]]
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
-        self.events, self.t = [], {}
+        self.events, self.t, self.true, self.tilt = [], {}, {}, 0
+        self.run(4)                      # chờ GPS bắt vệ tinh
 
     def send(self, obj):
         self.p.stdin.write(json.dumps(obj) + "\n")
         self.p.stdin.flush()
         ack = None
-        while (line := self.p.stdout.readline().strip()) != ".":
-            kind, body = line.split(" ", 1)
+        while (line := self.p.stdout.readline()).strip() != ".":
+            assert line, "chương trình mô phỏng dừng đột ngột"
+            kind, body = line.strip().split(" ", 1)
+            if kind not in ("ack", "event", "telemetry", "truth"):
+                continue                 # dòng in ra màn hình của chip
             body = json.loads(body)
             if kind == "ack":
                 ack = body
             elif kind == "event":
                 self.events.append(body["kind"])
+            elif kind == "truth":        # vị trí thật, firmware không được biết
+                self.true = body
+                self.tilt = max(self.tilt, body["most"])
             else:
                 self.t = body
         return ack
@@ -39,6 +48,9 @@ class Uav:
             if self.run(1) == state:
                 return
         raise AssertionError(f"không tới {state}, đang {self.t}")
+    def off(self):
+        """Vị trí firmware tính ra lệch vị trí thật bao nhiêu mét."""
+        return math.hypot(self.true["ex"] - self.true["x"], self.true["ey"] - self.true["y"])
 
 
 A, B = (21.0644, 105.7879), (21.0644, 105.7885)
@@ -54,10 +66,11 @@ def flying():
 
 def test_full_patrol():
     u = flying()
-    assert u.t["alt"] == 10
+    assert abs(u.t["alt"] - 10) < 1
     u.until("RTL"); u.until("IDLE")
-    assert "MISSION_DONE" in u.events and u.t["alt"] == 0
+    assert u.events == ["MISSION_DONE"] and u.t["alt"] == 0
     assert abs(u.t["lat"] - HOME[0]) < 3e-5 and abs(u.t["lon"] - HOME[1]) < 3e-5
+    assert math.hypot(u.true["x"], u.true["y"]) < 3 and u.true["z"] == 0
 
 def test_rejects():
     u = Uav()
@@ -76,29 +89,31 @@ def test_no_mission_goes_manual():
 def test_obstacle():
     u = flying(); u.sense(distance=30)
     assert u.run(0.5) == "AVOID"
-    u.sense(distance=400); u.until("PATROL", 5)
+    u.sense(distance=400); u.until("PATROL", 5); u.run(5)
     assert u.events == ["OBSTACLE"]
 
 def test_obstacle_never_clears():
     u = flying(); u.sense(distance=30)
     assert u.run(9) == "AVOID"
     assert u.run(2) == "LAND" and u.events == ["OBSTACLE", "AVOID_TIMEOUT"]
-    u.until("IDLE", 10)
+    u.until("IDLE", 20)
 
 def test_geofence():
     u = flying()
-    for _ in range(1100):
+    for _ in range(1500):
         u.cmd("MANUAL", forward=1); u.run(0.5)
         if "GEOFENCE" in u.events: break
     assert u.t["state"] == "RTL" and u.events.count("GEOFENCE") == 1
     assert not u.cmd("MANUAL", forward=1)["ok"] and not u.cmd("START_PATROL")["ok"]
-    u.run(30); assert u.cmd("MANUAL")["ok"]
+    u.run(45); assert u.cmd("MANUAL")["ok"]
 
 def test_manual_while_low():
-    u = flying(); u.cmd("LAND"); u.run(4.5)
-    low = u.t["alt"]; assert low < 3
-    u.cmd("MANUAL"); u.run(0.5); assert u.t["alt"] == low
-    u.cmd("MANUAL", up=1); u.run(0.5); assert low < u.t["alt"] <= low + 1.1
+    u = flying(); u.cmd("LAND"); u.run(6.5)
+    assert 0.5 < u.t["alt"] < 3
+    u.cmd("MANUAL"); u.run(2); low = u.true["z"]      # giữ nguyên độ cao, không nhảy lên 3 m
+    u.run(3); assert abs(u.true["z"] - low) < 0.7 and low < 2.7, (low, u.true)
+    for _ in range(4): u.cmd("MANUAL", up=1); u.run(0.5)
+    assert low + 1 < u.true["z"] < low + 5
 
 def test_low_battery_during_avoid():
     u = flying(); u.run(6); u.sense(distance=30); u.run(0.5)
@@ -120,38 +135,85 @@ def test_link_lost():
 
 def test_crash_and_reset():
     u = flying(); u.sense(tilt=80)
-    assert u.run(0.1) == "EMERGENCY" and u.events == ["CRASH"]
-    u.run(5)
+    assert u.run(0.6) == "EMERGENCY" and u.events == ["CRASH"]
+    u.run(8)
     assert not u.cmd("RESET")["ok"]
-    u.sense(tilt=0); u.run(0.1)
+    u.sense(tilt=0); u.run(2)
     assert u.cmd("RESET")["ok"] and u.run(0.1) == "IDLE"
 
 def test_estop():
     u = flying(); assert u.cmd("ESTOP")["ok"]
-    u.run(3); assert u.t["state"] == "EMERGENCY" and u.t["alt"] == 0
+    assert not u.cmd("RESET")["ok"]
+    u.run(8); assert u.t["state"] == "EMERGENCY" and u.t["alt"] == 0 and u.true["z"] == 0
+    assert u.cmd("RESET")["ok"]
 
 def test_manual_deadman():
     u = flying(); assert u.cmd("MANUAL", forward=1)["ok"]
-    u.run(0.5); assert u.t["speed"] == 4
-    u.run(2); assert u.t["speed"] == 0 and u.t["state"] == "MANUAL"
+    for _ in range(8): u.cmd("MANUAL", forward=1); u.run(0.5)
+    assert 2.8 < u.t["speed"] < 4.5
+    u.run(5); assert u.t["speed"] < 0.6 and u.t["state"] == "MANUAL"
     assert u.cmd("START_PATROL")["ok"]; u.until("IDLE")
 
 def test_manual_blocked_forward():
-    u = flying(); u.sense(distance=20); u.cmd("MANUAL", forward=1); u.run(0.5)
-    assert u.t["speed"] == 0
+    u = flying(); u.cmd("MANUAL"); u.run(5); u.sense(distance=20); y = u.true["y"]
+    for _ in range(6): u.cmd("MANUAL", forward=1); u.run(0.5)
+    assert abs(u.true["y"] - y) < 1
 
 def test_intruder_keeps_patrolling():
     u = flying(); u.sense(motion=True)
     assert u.run(3) == "PATROL" and u.events == ["INTRUDER"]
 
+# ---------- Cảm biến và giữ thăng bằng ----------
+
+def test_hover_in_wind():
+    u = Uav(); u.cmd("TAKEOFF"); u.until("MANUAL"); u.sense(wind=8, windDir=90); u.run(10)
+    x, y, z = u.true["x"], u.true["y"], u.true["z"]
+    for _ in range(30):
+        u.run(1)
+        assert math.dist((x, y, z), (u.true["x"], u.true["y"], u.true["z"])) < 2.5 and u.true["most"] < 35
+    assert abs(math.degrees(u.true["roll"])) > 5      # phải nghiêng về phía ngược gió mới đứng yên được
+
+def test_patrol_in_wind():
+    u = Uav(); u.sense(wind=8, windDir=200); u.mission(A, B); u.cmd("TAKEOFF"); u.until("RTL"); u.until("IDLE")
+    assert u.events == ["MISSION_DONE"] and math.hypot(u.true["x"], u.true["y"]) < 3 and u.tilt < 40
+
+def test_position_comes_from_gps():
+    u = flying()
+    for _ in range(20):
+        u.run(1); assert u.off() < 2 and abs(u.true["ez"] - u.true["z"]) < 1
+    assert 0 < u.off() and u.t["gps"] and u.t["sats"] >= 4
+
+def test_no_takeoff_without_gps():
+    u = Uav(); u.sense(gps=False); u.run(1)
+    assert "GPS" in u.cmd("TAKEOFF")["reason"] and not u.t["gps"]
+    u.sense(gps=True); u.run(4); assert u.cmd("TAKEOFF")["ok"]
+
+def test_gps_lost_lands():
+    u = flying(); u.run(4); u.sense(gps=False)
+    assert u.run(1) == "PATROL"
+    u.run(2); assert u.t["state"] == "LAND" and u.events == ["GPS_LOST"]
+    assert "GPS" in u.cmd("RTL")["reason"] and "GPS" in u.cmd("MANUAL", forward=1)["reason"]
+    u.until("IDLE", 30); assert u.true["z"] == 0 and u.tilt < 40
+
+def test_recovers_from_push():
+    u = Uav(); u.cmd("TAKEOFF"); u.until("MANUAL"); u.sense(tilt=40); u.run(0.4)
+    assert u.true["roll"] > 0.4
+    u.sense(tilt=0); u.run(5)
+    assert u.t["state"] == "MANUAL" and abs(u.true["roll"]) < 0.15 and u.true["z"] > 8
+
+def test_avoids_real_wall():
+    for wind in (0, 5):
+        u = Uav(); u.sense(wind=wind, wall=30); u.mission(A); u.cmd("TAKEOFF"); u.until("RTL")
+        assert u.events[0] == "OBSTACLE" and u.true["nearest"] > 0.3, u.true
+
 
 if __name__ == "__main__":
-    tests = [(n, f) for n, f in list(globals().items()) if n.startswith("test_")]
+    tests = [(n, f) for n, f in list(globals().items()) if n.startswith("test_") and (len(sys.argv) < 3 or n in sys.argv[2:])]
     bad = 0
     for name, fn in tests:
         try:
             fn(); print("ĐẠT  ", name)
         except AssertionError as e:
-            bad += 1; print("HỎNG ", name, e)
+            bad += 1; print("HỎNG ", name, repr(e))
     print(f"{len(tests) - bad}/{len(tests)} đạt")
     sys.exit(bool(bad))

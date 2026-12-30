@@ -185,7 +185,9 @@ function Live({ tele, online, track, mission, command, alerts, camera, boxes, so
           <div className={tele?.battery < 20 ? 'low' : ''}><dt>Pin</dt><dd>{num(tele?.battery, '%')}</dd></div>
           <div><dt>Độ cao</dt><dd>{num(tele?.alt, 'm')}</dd></div>
           <div><dt>Tốc độ</dt><dd>{num(tele?.speed, 'm/s')}</dd></div>
-          <div className={tele?.distance < 50 ? 'low' : ''}><dt>Vật cản</dt><dd>{num(tele?.distance, 'cm')}</dd></div>
+          <div className={tele?.distance < 80 ? 'low' : ''}><dt>Vật cản</dt><dd>{num(tele?.distance, 'cm')}</dd></div>
+          <div className={tele?.gps === false ? 'low' : ''}><dt>GPS</dt><dd>{tele?.gps == null ? '–' : tele.gps ? `${tele.sats} vệ tinh` : 'Mất'}</dd></div>
+          <div><dt>Nghiêng</dt><dd>{num(tele?.roll == null ? null : Math.round(Math.hypot(tele.roll, tele.pitch)), '°')}</dd></div>
         </dl>
         <div className="commands">
           <button className="primary" disabled={s !== 'IDLE'} onClick={() => command('TAKEOFF')}>Cất cánh</button>

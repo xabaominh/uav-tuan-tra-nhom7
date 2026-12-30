@@ -2,7 +2,7 @@
 
 | Thư mục | Nội dung |
 |---|---|
-| `firmware/` | Mạch Wokwi (`diagram.json`) và firmware ESP32 |
+| `firmware/` | Mạch Wokwi (`diagram.json`), firmware ESP32 và hai khối mô phỏng tự viết: GPS, thân UAV |
 | `server/` | Máy chủ FastAPI, SQLite, cầu nối MQTT |
 | `web/` | Website quản trị (React). `web/dist` là bản đã build sẵn |
 | `app/` | App Android và phần mềm desktop Windows (Flutter) |
@@ -23,6 +23,7 @@ Kịch bản demo:
 2. **Giám sát**: chọn **Cảnh 3D**, bấm **Cất cánh**.
 3. Khi UAV đang tuần tra, bấm **Thả người phía trước**. Camera vẽ khung quanh người và gửi cảnh báo xâm nhập kèm ảnh.
 4. Thử **Tạo vật cản** và **Làm pin yếu** để thấy UAV tự tránh và tự quay về.
+5. Bấm **Gió mạnh 8 m/s** để thấy UAV tự nghiêng chống gió, **Mất sóng GPS** để thấy UAV hạ cánh tại chỗ. **Xóa tình huống** đưa mọi thứ về bình thường.
 
 `CHAY-WOKWI.bat` chạy máy chủ và website với UAV trên Wokwi (mục 1). Đừng chạy cả hai cùng lúc.
 
@@ -50,10 +51,31 @@ Wokwi không có linh kiện camera nên hình là **camera mô phỏng**: websi
 
 1. Vào https://wokwi.com, tạo dự án **ESP32 (Arduino)** mới.
 2. Dán nội dung `diagram.json` và `sketch.ino` vào hai tệp cùng tên.
-3. Bấm mũi tên cạnh tên tệp, chọn **New file** để thêm `flight.h`, `protocol.h`, `config.h`, `libraries.txt` rồi dán nội dung.
-4. Bấm nút chạy. Serial Monitor phải hiện `MQTT da ket noi` và LED xanh sáng.
+3. Bấm mũi tên cạnh tên tệp, chọn **New file** để thêm mọi tệp còn lại trong `firmware/`, giữ đúng tên, rồi dán nội dung:
+   - Firmware: `config.h`, `protocol.h`, `flight.h`, `control.h`, `nav.h`, `sensors.h`, `uav.h`, `libraries.txt`
+   - Khối GPS: `gps-neo6m.chip.json`, `gps-neo6m.chip.c`
+   - Khối thân UAV: `than-uav.chip.json`, `than-uav.chip.c`
+4. Bấm nút chạy. Serial Monitor phải hiện `MQTT da ket noi`, LED xanh sáng, và sau vài giây các dòng `GPS OK` kèm vị trí, độ cao, góc nghiêng, mức ga bốn động cơ.
 
-Thay đổi cảm biến khi đang chạy: bấm vào PIR (có người), HC-SR04 (khoảng cách), MPU6050 (gia tốc), biến trở (pin), nút đỏ (dừng khẩn cấp; giữ Ctrl khi bấm để nút được nhấn giữ).
+Thay đổi khi đang chạy, bấm vào từng khối:
+
+- **Thân UAV + MPU6050**: tốc độ gió, hướng gió, dùng tay làm nghiêng.
+- **GPS NEO-6M**: kéo thanh sang 1 để mất sóng.
+- PIR (có người), HC-SR04 (khoảng cách), biến trở (pin), nút đỏ (dừng khẩn cấp; giữ Ctrl khi bấm để nút được nhấn giữ).
+
+### UAV biết mình ở đâu và giữ thăng bằng thế nào
+
+```
+mức ga 4 động cơ -> khối thân UAV (lực, gió, quán tính) -> MPU6050, HMC5883L, BMP180, GPS (có nhiễu)
+        ^                                                              |
+        +---- PID (control.h) <- logic bay (flight.h) <- ước lượng (nav.h) <----+
+```
+
+- Firmware không biết vị trí thật. Nó chỉ đọc cảm biến qua I2C và câu NMEA (GGA, RMC) của GPS qua UART, giống khi nối với mô-đun thật.
+- `nav.h` trộn con quay với gia tốc kế để ra góc nghiêng, trộn GPS, BMP180 và gia tốc để ra vị trí, độ cao, vận tốc.
+- `control.h` chạy 50 lần mỗi giây: vị trí, vận tốc, góc nghiêng, tốc độ xoay, rồi chia ga cho bốn động cơ. Đặt hệ số PID tốc độ xoay bằng 0 thì UAV lật ngay khi cất cánh.
+- Chưa có GPS thì không cho cất cánh. Mất GPS quá 2 giây khi đang bay thì hạ cánh tại chỗ.
+- Tốc độ tuần tra 3,5 m/s. HC-SR04 thấy vật dưới 80 cm thì tránh sang phải, trên 120 cm thì bay tiếp.
 
 Wokwi chạy chậm hơn thời gian thật, thời gian mô phỏng và tốc độ hiện ở góc phải. Đóng bớt chương trình nặng nếu thấy dưới 20%. Trên bản miễn phí, lần biên dịch đầu mất khoảng một phút.
 
@@ -88,10 +110,14 @@ Mặc định dùng broker công cộng `broker.hivemq.com` để chạy thử n
 
 ## 4. Kiểm thử logic bay
 
-Cần `g++` và mã nguồn thư viện ArduinoJson 7:
+22 bài thử bay: cất cánh, tuần tra, gió, tránh vật cản, mất GPS, mất kết nối, pin yếu và các tình huống khẩn cấp. Bản C++ chạy chính firmware nối với chính mã của hai khối mô phỏng, chỉ thay phần giao tiếp Wokwi bằng `tests/wokwi/wokwi-api.h`.
+
+Cần `gcc`, `g++` và mã nguồn thư viện ArduinoJson 7:
 
 ```
-g++ -std=c++17 -I<ArduinoJson>/src tests/sim.cpp -o sim
+gcc -Itests/wokwi -O2 -Dchip_init=than_uav_init -c firmware/than-uav.chip.c -o than.o
+gcc -Itests/wokwi -O2 -Dchip_init=gps_init -c firmware/gps-neo6m.chip.c -o gps.o
+g++ -std=c++17 -O2 -I<ArduinoJson>/src tests/sim.cpp than.o gps.o -o sim
 python tests/test_firmware.py ./sim
 ```
 
@@ -100,9 +126,10 @@ Kiểm thử bản Python dùng cho UAV ảo, không cần cài gì: `python tes
 ## Giới hạn cần nêu trong báo cáo
 
 - Hình camera là ảnh mô phỏng 3D, không phải từ camera nối với ESP32. Nhà, cây, đường trong cảnh là minh họa, không phải địa hình thật. Mô hình nhận diện chạy thật nhưng chưa kiểm chứng trên ảnh UAV thật.
-- UAV ảo trong `mo_phong/` là bản Python của logic trong `firmware/flight.h`, dùng khi không mở Wokwi.
-- Vị trí, độ cao và chuyển động do mô hình trong `flight.h` tính, không phải GPS hay động lực học bay thật.
-- BMP180 trên Wokwi do người dùng chỉnh tay, nên độ cao áp suất (`baroAlt`) được gửi riêng và không dùng để điều khiển.
+- UAV ảo trong `mo_phong/` là bản Python của firmware và của hai khối mô phỏng, dùng khi không mở Wokwi.
+- GPS, cảm biến và lực bay đều là mô phỏng. Thông số thân UAV (1,2 kg, lực đẩy, sức cản) là giả định, hệ số PID chỉnh cho đúng thân này, chưa bay trên máy bay thật.
+- Khối GPS, thân UAV trên Wokwi do nhóm viết (Custom Chip), vì Wokwi không có sẵn GPS, và MPU6050 có sẵn không tự nghiêng theo động cơ. Tên khối theo linh kiện thật, nhưng chỉ làm phần thanh ghi và câu NMEA mà firmware dùng.
+- Tránh vật cản chỉ là lách sang phải, dùng một cảm biến siêu âm phía trước. Trong bài thử, chỗ gần vật nhất có lần còn khoảng 0,35 m.
 - Nếu làm mạch thật, chân ECHO của HC-SR04 (5 V) cần cầu chia áp trước khi vào ESP32.
 
 ## Nguồn bên thứ ba
