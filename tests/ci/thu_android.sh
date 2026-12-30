@@ -25,14 +25,17 @@ sleep 12
 chup() { "$adb" exec-out screencap -p > "anh-ci/$1.png"; }
 chup dang-nhap
 mk=$(sed -n 's/^ADMIN_PASS=//p' server/.env | tr -d '\r')
-# Ô đầu là địa chỉ máy chủ, đã đúng sẵn cho máy ảo
-"$adb" shell input keyevent TAB; "$adb" shell input keyevent TAB
+truoc=$(python tests/ci/kich_ban.py dem-phien)
+# Địa chỉ máy chủ đã đúng sẵn cho máy ảo. Chạm vào ô Tài khoản, tọa độ theo màn hình Pixel 6
+"$adb" shell input tap 540 1220; sleep 3
 "$adb" shell input text admin
 "$adb" shell input keyevent TAB
 "$adb" shell input text "$mk"
 sleep 1; chup dang-nhap-2
 "$adb" shell input keyevent ENTER
 sleep 6; chup app
+sau=$(python tests/ci/kich_ban.py dem-phien)
+[ "$sau" -gt "$truoc" ] || { echo "App chưa đăng nhập được"; exit 1; }
 python tests/ci/kich_ban.py tinh-huong
 for i in 1 2 3 4 5 6 7 8; do sleep 0.7; chup "app-canh-bao-$i"; done
 sleep 4

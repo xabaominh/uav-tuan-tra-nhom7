@@ -36,11 +36,13 @@ $app.Refresh()
 Start-Sleep 2
 Chup "desktop-dang-nhap"
 $mk = (Select-String -Path server\.env -Pattern '^ADMIN_PASS=(.*)$').Matches[0].Groups[1].Value.Trim()
+$truoc = [int](python tests/ci/kich_ban.py dem-phien)
 foreach ($phim in "{TAB}", "{TAB}", "admin", "{TAB}", $mk, "{ENTER}") {
   [System.Windows.Forms.SendKeys]::SendWait($phim); Start-Sleep -Milliseconds 500
 }
 Start-Sleep 5
 Chup "desktop"
+if ([int](python tests/ci/kich_ban.py dem-phien) -le $truoc) { throw "Bản desktop chưa đăng nhập được" }
 python tests/ci/kich_ban.py tinh-huong
 1..8 | ForEach-Object { Start-Sleep -Milliseconds 700; Chup "desktop-canh-bao-$_" }
 Start-Sleep 4

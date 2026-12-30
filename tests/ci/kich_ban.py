@@ -2,9 +2,11 @@
 
 python kich_ban.py chuan-bi        đăng nhập, mở website, cất cánh; giữ trang mở tới khi có tệp dung.txt
 python kich_ban.py tinh-huong      thả một người trước mặt UAV
+python kich_ban.py dem-phien       in số phiên đăng nhập trên máy chủ, để biết app đã đăng nhập được chưa
 python kich_ban.py kiem-tra        phải có cảnh báo từ camera, kèm ảnh
 """
 import json
+import sqlite3
 import sys
 import time
 import urllib.request
@@ -79,5 +81,7 @@ if __name__ == "__main__":
     elif viec == "tinh-huong":
         may = May()
         may.goi(f"/uavs/{may.uav}/sim", {"action": "person"})
+    elif viec == "dem-phien":
+        print(sqlite3.connect("server/uav.db").execute("SELECT count(*) FROM sessions").fetchone()[0])
     else:
         kiem_tra()
