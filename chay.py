@@ -2,12 +2,17 @@
 
 python chay.py           broker + UAV ảo + máy chủ + website, không cần Wokwi
 python chay.py --wokwi   chỉ máy chủ + website, UAV chạy trên Wokwi qua broker ghi trong server/.env
+Thêm --java để dùng máy chủ Java trong server-java/ thay cho bản Python. Cần JDK 21 trở lên.
 """
 import argparse
+import ctypes
 import hashlib
 import os
+import re
 import secrets
+import shutil
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -21,6 +26,8 @@ SERVER = GOC / "server"
 MOI_TRUONG = GOC / ".venv"
 PYTHON = MOI_TRUONG / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 CONG_WEB = 8000
+JAVA = GOC / "server-java"
+JAR = JAVA / "target" / "uav-server.jar"
 
 
 def dung(loi):
@@ -79,6 +86,76 @@ def doc_env():
     return gia_tri
 
 
+def cac_jdk():
+    """Thư mục các JDK có sẵn trong máy: JAVA_HOME, java trong PATH, rồi những chỗ hay cài."""
+    nha = [os.environ.get("JAVA_HOME") or ""]
+    if shutil.which("java"):
+        # java trong PATH của Windows có thể chỉ mở một java khác rồi chờ, tắt nó thì máy chủ vẫn sống.
+        # Hỏi nó Java thật nằm ở đâu để gọi thẳng
+        kq = subprocess.run(["java", "-XshowSettings:properties", "-version"],
+                            capture_output=True, text=True, errors="replace").stderr
+        nha += [d.split("=", 1)[1].strip() for d in kq.splitlines() if d.strip().startswith("java.home =")]
+    chuong_trinh = Path(os.environ.get("ProgramFiles", "/usr/lib"))
+    hang = ("Java", "Eclipse Adoptium", "Microsoft", "Zulu", "Amazon Corretto", "BellSoft", "jvm")
+    for cho_cai in [Path.home() / ".jdks", *(chuong_trinh / h for h in hang)]:
+        if cho_cai.is_dir():
+            nha += sorted(cho_cai.iterdir(), reverse=True)
+    javac = "javac.exe" if os.name == "nt" else "javac"         # bản JRE không có, không dựng được máy chủ
+    return [Path(n) for n in nha if n and (Path(n) / "bin" / javac).exists()]
+
+
+def ban_java(nha):
+    try:
+        ban = re.search(r'JAVA_VERSION="(\d+)', (nha / "release").read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return 0
+    return int(ban[1]) if ban else 0
+
+
+def thu_vien_c_cu(nha):
+    """JDK cho Windows kèm msvcp140.dll cũ hơn 14.40 thì không chạy được nhận diện người. Xem CppRuntime.java."""
+    dll = nha / "bin" / "msvcp140.dll"
+    if not dll.exists():
+        return False
+    noi_dung = dll.read_bytes()
+    dau = noi_dung.find(struct.pack("<I", 0xFEEF04BD))          # mở đầu phần ghi phiên bản
+    return dau < 0 or struct.unpack_from("<I", noi_dung, dau + 8)[0] < (14 << 16 | 40)
+
+
+def tim_jdk():
+    """JDK chạy được nhận diện người đứng trước, rồi tới bản 21 vì máy chủ được thử với bản này."""
+    co = cac_jdk()
+    du = [n for n in co if ban_java(n) >= 21]
+    if not du:
+        dang_co = ", ".join(str(ban_java(n)) for n in co)
+        dung("cần Java 21 trở lên, loại JDK" + (f", máy đang có bản {dang_co}" if co else "")
+             + ". Tải ở https://adoptium.net/temurin/releases/?version=21 rồi chạy lại.")
+    return min(du, key=lambda n: (thu_vien_c_cu(n), ban_java(n) != 21))
+
+
+def can_dung_jar():
+    if not JAR.exists():
+        return True
+    nguon = [JAVA / "pom.xml", *(t for t in (JAVA / "src").rglob("*") if t.is_file())]
+    return max(t.stat().st_mtime for t in nguon) > JAR.stat().st_mtime
+
+
+def dung_jar(jdk):
+    if not can_dung_jar():
+        return
+    print("Đang dựng máy chủ Java, lần đầu cần có mạng và mất vài phút...")
+    mvnw = [JAVA / "mvnw.cmd"] if os.name == "nt" else ["sh", JAVA / "mvnw"]
+    lenh = [*mvnw, "-q", "-B", "-DskipTests", "package"]
+    if subprocess.run(lenh, cwd=JAVA, env={**os.environ, "JAVA_HOME": str(jdk)}).returncode:
+        dung("không dựng được máy chủ Java. Xem dòng lỗi ở trên, kiểm tra mạng rồi chạy lại.")
+
+
+def lenh_java(jdk):
+    # java.exe trên Windows làm hỏng chữ có dấu trong tham số, nên chỉ đường tới jar từ thư mục đang đứng
+    return [jdk / "bin" / "java", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
+            "-jar", os.path.relpath(JAR, SERVER), f"--server.port={CONG_WEB}"]
+
+
 def cong_trong():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -124,20 +201,27 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--wokwi", action="store_true", help="UAV chạy trên Wokwi thay vì UAV ảo")
     p.add_argument("--khong-mo-web", action="store_true", help="không tự mở trình duyệt")
+    p.add_argument("--java", action="store_true", help="dùng máy chủ Java thay cho máy chủ Python")
     a = p.parse_args()
 
     if sys.version_info < (3, 10):
         dung(f"cần Python 3.10 trở lên, máy đang có {sys.version.split()[0]}.")
     if dang_mo(CONG_WEB):
         dung(f"cổng {CONG_WEB} đang có chương trình khác dùng. Đóng cửa sổ chạy lần trước rồi thử lại.")
+    jdk = tim_jdk() if a.java else None
     cai_thu_vien()
+    if a.java:
+        dung_jar(jdk)
+        if os.name == "nt":
+            ctypes.windll.kernel32.SetConsoleOutputCP(65001)    # Java ghi UTF-8, cửa sổ lệnh có thể đang dùng bảng mã cũ
+        print(f"Máy chủ Java chạy bằng JDK {ban_java(jdk)} ở {jdk}")
     env = doc_env()
     bien = {**os.environ, "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"}
 
     chay = []
 
     def mo(ten, lenh, thu_muc, **them):
-        t = subprocess.Popen([PYTHON, *lenh], cwd=thu_muc, env={**bien, **them})
+        t = subprocess.Popen(lenh, cwd=thu_muc, env={**bien, **them})
         chay.append((ten, t))
         return t
 
@@ -146,13 +230,18 @@ def main():
         them = {"OFFLINE_AFTER": "60"}
         if not a.wokwi:
             cong = cong_trong()
-            t = mo("Broker MQTT", ["broker.py", str(cong)], GOC / "mo_phong")
+            t = mo("Broker MQTT", [PYTHON, "broker.py", str(cong)], GOC / "mo_phong")
             cho(lambda: dang_mo(cong), t, "Broker MQTT")
-            mo("UAV ảo", ["uav_ao.py", "127.0.0.1", str(cong), env["UAV_ID"]], GOC / "mo_phong")
+            mo("UAV ảo", [PYTHON, "uav_ao.py", "127.0.0.1", str(cong), env["UAV_ID"]], GOC / "mo_phong")
             them = dict(MQTT_HOST="127.0.0.1", MQTT_PORT=str(cong), MQTT_TLS="0",
                         MQTT_USER="", MQTT_PASS="", UAV_SIM="1")
-        t = mo("Máy chủ", ["-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", str(CONG_WEB),
-                            "--log-level", "warning"], SERVER, **them)
+        if a.java:
+            lenh = lenh_java(jdk)
+            them["UAV_HOME"] = str(SERVER)              # dùng chung .env, uav.db và mô hình với bản Python
+        else:
+            lenh = [PYTHON, "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", str(CONG_WEB),
+                    "--log-level", "warning"]
+        t = mo("Máy chủ", lenh, SERVER, **them)
         cho(web_san_sang, t, "Máy chủ")
 
         ip = ip_lan()

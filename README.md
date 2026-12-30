@@ -4,6 +4,7 @@
 |---|---|
 | `firmware/` | Mạch Wokwi (`diagram.json`), firmware ESP32 và hai khối mô phỏng tự viết: GPS, thân UAV |
 | `server/` | Máy chủ FastAPI, SQLite, cầu nối MQTT |
+| `server-java/` | Máy chủ viết lại bằng Java 21 và Spring Boot, cùng API và dùng chung dữ liệu với `server/` |
 | `web/` | Website quản trị (React). `web/dist` là bản đã build sẵn |
 | `app/` | App Android và phần mềm desktop Windows (Flutter) |
 | `mo_phong/` | UAV ảo và broker để chạy demo trên một máy, không cần Wokwi |
@@ -101,6 +102,22 @@ Mở http://localhost:8000 và đăng nhập bằng `admin`. Điện thoại cù
 
 Muốn sửa website: cài Node.js, vào `web/`, chạy `npm install`, `npm run dev`; xong thì `npm run build`.
 
+### Dùng máy chủ Java
+
+`server-java/` làm được mọi việc của `server/`. Website, app, desktop và UAV không phải sửa gì. Hai bản dùng chung `.env`, `uav.db`, ảnh cảnh báo và mô hình nhận diện trong `server/`, nên đổi qua lại không mất dữ liệu và không phải đăng nhập lại.
+
+```
+python chay.py --java            thay cho CHAY-DEMO.bat
+python chay.py --java --wokwi    thay cho CHAY-WOKWI.bat
+```
+
+- Cần **JDK 21** trở lên, ngoài Python. `chay.py` tự tìm JDK có sẵn trong `JAVA_HOME`, `PATH` và các thư mục hay cài, ưu tiên bản 21. Máy chưa có thì cài [Temurin JDK 21](https://adoptium.net/temurin/releases/?version=21).
+- Lần đầu cần mạng để tải thư viện và dựng `server-java/target/uav-server.jar`, mất vài phút. Sửa mã Java thì lần chạy sau tự dựng lại.
+- **Đừng mở hai máy chủ cùng lúc.** Cả hai sẽ ghi vào cùng một tệp dữ liệu và cùng nghe một UAV.
+- Cửa sổ đen báo "Không bật được nhận diện người" kèm "thư viện C++ quá cũ" thì cài JDK 21 bản mới nhất rồi chạy lại. Oracle JDK 23.0.2 bị lỗi này. Các phần khác không bị ảnh hưởng.
+- Điện thoại không kết nối được thì cho phép Java qua tường lửa Windows.
+- Chạy từ IntelliJ: mở `server-java/`, chọn JDK 21, chạy lớp `UavServer`. Cần có `server/.env` trước.
+
 ## 3. Đổi sang broker riêng
 
 Mặc định dùng broker công cộng `broker.hivemq.com` để chạy thử ngay. Broker này không có mật khẩu, nên trước khi nộp nên đổi sang HiveMQ Cloud: tạo cluster và tài khoản, sau đó sửa cả hai nơi:
@@ -127,11 +144,20 @@ Kiểm thử việc giữ cảnh báo của firmware khi mất mạng, không c�
 
 Kiểm thử máy chủ, cần thư viện trong `server/requirements.txt`: `python tests/test_may_chu.py`
 
+Kiểm thử hợp đồng: cùng một bộ bài chạy với từng bản máy chủ từ bên ngoài, qua HTTP, WebSocket và MQTT trên máy này. Cần thư viện Python của `server/` và `mo_phong/`; chạy với `java` thì phải dựng máy chủ Java trước:
+
+```
+python tests/test_hop_dong.py python
+python tests/test_hop_dong.py java
+```
+
+Kiểm thử bên trong máy chủ Java, cần JDK 21: vào `server-java/`, chạy `mvnw.cmd verify`. Lệnh này cũng dựng máy chủ.
+
 Kiểm thử phần nối máy chủ của website, cần Node.js: `node --test tests/test_web.mjs`
 
 Kiểm thử máy chủ giả, không cần cài gì: `python tests/test_may_chu_gia.py`
 
-Kiểm thử phần cài thư viện của `chay.py`, không cần cài gì và không cần mạng: `python tests/test_chay.py`
+Kiểm thử phần cài thư viện và phần chạy máy chủ Java của `chay.py`, không cần cài gì và không cần mạng: `python tests/test_chay.py`
 
 ## Giới hạn cần nêu trong báo cáo
 

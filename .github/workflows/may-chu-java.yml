@@ -1,0 +1,35 @@
+# Kiểm thử máy chủ Java, rồi chạy cùng một bộ bài hợp đồng với cả hai bản máy chủ.
+name: Máy chủ Java
+on:
+  workflow_dispatch:
+  push:
+    paths: ["server-java/**", "server/**", "chay.py", "tests/test_hop_dong.py", "tests/test_chay.py", ".github/workflows/may-chu-java.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: may-chu-java-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  kiem-thu:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21", cache: maven }
+      - name: Dựng và kiểm thử máy chủ Java
+        working-directory: server-java
+        run: .\mvnw.cmd -B verify
+      - name: Cài thư viện Python
+        run: python -m pip install -q -r server/requirements.txt -r server/requirements-camera.txt -r mo_phong/requirements.txt
+      - name: Kiểm thử chay.py
+        run: python tests/test_chay.py
+      - name: Bộ bài hợp đồng với máy chủ Python
+        run: python tests/test_hop_dong.py python
+      - name: Bộ bài hợp đồng với máy chủ Java
+        run: python tests/test_hop_dong.py java

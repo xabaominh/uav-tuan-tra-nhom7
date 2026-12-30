@@ -3,9 +3,11 @@
 python tests/test_hop_dong.py python            mọi nhóm, với server/
 python tests/test_hop_dong.py java lenh camera  chỉ hai nhóm, với server-java/target/uav-server.jar
 Cần thư viện trong server/requirements*.txt và mo_phong/requirements.txt. Không đụng tới broker công cộng."""
+import functools
 import http.client
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -20,6 +22,9 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import connect
 
 GOC = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(GOC))
+import chay
+
 SERVER = Path(os.getenv("THU_MUC_SERVER", GOC / "server"))      # đổi sang bản chép để thử cố tình làm hỏng
 JAR = GOC / "server-java" / "target" / "uav-server.jar"
 ANH = GOC / "tests" / "anh"
@@ -43,12 +48,9 @@ def dang_mo(cong):
         return s.connect_ex(("127.0.0.1", cong)) == 0
 
 
+@functools.cache
 def tim_java():
-    """java trong PATH của Windows có thể chỉ mở một tiến trình java khác, tắt nó thì máy chủ vẫn sống.
-    Hỏi nó Java thật nằm ở đâu rồi gọi thẳng."""
-    kq = subprocess.run(["java", "-XshowSettings:properties", "-version"], capture_output=True, text=True).stderr
-    nha = next(d.split("=", 1)[1].strip() for d in kq.splitlines() if d.strip().startswith("java.home ="))
-    return str(Path(nha) / "bin" / "java")
+    return chay.tim_jdk() / "bin" / "java"
 
 
 def tat_han(tien_trinh, cong):
@@ -102,7 +104,7 @@ class MayChu:
         if self.loai == "python":
             return [sys.executable, "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", str(self.cong),
                     "--log-level", "warning"]
-        return [tim_java(), "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-jar", str(self.jar),
+        return [str(tim_java()), "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-jar", os.path.relpath(self.jar, self.server),
                 f"--server.port={self.cong}"]
 
     def chay(self, **bien):
@@ -770,6 +772,62 @@ def test_person_seen_in_flight_is_one_alert_with_picture(bo):
     la(len(bo.lay("/alerts")), 1)
     ma, h, anh = bo.may.http("GET", f"/api/alerts/{d['id']}/snapshot", headers={"Authorization": f"Bearer {bo.token}"})
     la((ma, h.get_content_type(), anh[:2]), (200, "image/jpeg", JPEG))
+
+
+# ---------- Đổi máy chủ trên cùng dữ liệu ----------
+
+def mo_o_thu_muc_co_dau(bo, loai):
+    """Một thư mục dự án riêng, tên có dấu và khoảng trắng, dữ liệu nằm đúng chỗ mặc định."""
+    goc = Path(bo.tam.name) / "Đồ án UAV"
+    if not goc.exists():
+        shutil.copytree(SERVER, goc / "server",
+                        ignore=shutil.ignore_patterns(".env", ".venv", "*.db*", "__pycache__", "anh-canh-bao"))
+        shutil.copytree(GOC / "web" / "dist", goc / "web" / "dist")
+        (goc / JAR.relative_to(GOC)).parent.mkdir(parents=True)
+        shutil.copy(JAR, goc / JAR.relative_to(GOC))
+    bo.may.tat()
+    bo.may = MayChu(loai, goc, bo.broker.cong, goc / "server", goc / JAR.relative_to(GOC),
+                    DB_PATH=str(goc / "server" / "uav.db"))
+    bo.may.mo()
+
+def moi_thu(bo):
+    """Mọi dữ liệu mà người dùng thấy lại sau khi mở máy chủ."""
+    chuyen = bo.lay("/flights")
+    return dict(lo_trinh=bo.lay("/missions"), chuyen=chuyen, vet=[bo.lay(f"/flights/{f['id']}/track") for f in chuyen],
+                lenh=bo.lay("/commands"), canh_bao=bo.lay("/alerts"),
+                anh=[bo.may.http("GET", f"/api/alerts/{a['id']}/snapshot", headers={"Authorization": f"Bearer {bo.token}"})[2]
+                     for a in bo.lay("/alerts") if a["snapshot"]])
+
+@nhom("chung_du_lieu")
+def test_data_of_the_other_server_is_used(bo):
+    if not JAR.exists():
+        raise BoQua("chưa dựng máy chủ Java")
+    loai, nhan_dien_duoc = bo.may.loai, bo.nghe().cho("camera")["detector"]
+    mo_o_thu_muc_co_dau(bo, "java" if loai == "python" else "python")
+    bo._token = None                                 # đăng nhập ở máy chủ kia, từ đây giữ nguyên token đó
+    uav = bo.uav(nhip=None)
+    ma = bo.goi("POST", "/missions", {"name": "Lộ trình cũ", "alt": 12.5, "points": [DIEM]})[1]["id"]
+    bo.goi("POST", "/uavs/thu/mission", {"mission_id": ma})
+    for alt in (5, 12.5, 8):
+        uav.bay(state="PATROL", alt=alt)
+    if nhan_dien_duoc:
+        trang, dung = bo.nghe(), phat_nguoi(bo)
+        trang.cho("alert", lambda d: d["snapshot"])
+        dung.set()
+    su_kien(uav, 7)
+    uav.cho("heartbeat", lambda h: 7 in h)
+    uav.bay(state="IDLE", alt=0)
+    assert cho(lambda: bo.lay("/flights")[0]["ended"])
+    truoc = moi_thu(bo)
+    la([len(truoc[k]) for k in ("lo_trinh", "chuyen", "lenh", "canh_bao", "anh")],
+       [1, 1, 1, 1 + nhan_dien_duoc, int(nhan_dien_duoc)])
+
+    mo_o_thu_muc_co_dau(bo, loai)
+    la(moi_thu(bo), truoc)
+    la(bo.may.http("GET", "/")[0], 200)
+    la(bo.nghe().cho("camera")["detector"], nhan_dien_duoc)
+    moi = bo.goi("POST", "/missions", {"name": "Lộ trình mới", "points": [DIEM]})[1]["id"]
+    assert moi > ma, (ma, moi)                       # ghi tiếp được vào tệp của máy chủ kia
 
 
 # ---------- Chịu tải ----------
