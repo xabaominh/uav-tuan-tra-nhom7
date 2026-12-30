@@ -69,6 +69,22 @@ class DetectionLoopTest {
         assertThat(calls).hasValue(3);
     }
 
+    /** Máy chủ Linux thiếu phông chữ thì không vẽ được khung, nhưng vẫn phải báo có người. */
+    @Test void personIsReportedEvenWhenTheBoxCannotBeDrawn() {
+        byte[] jpeg = new byte[1];
+        loop = new DetectionLoop(() -> jpeg, new PersonDetector() {
+            @Override public List<Box> find(byte[] picture) {
+                return List.of(new Box(0, 0, 1, 1, 0.9));
+            }
+
+            @Override public byte[] draw(byte[] picture, List<Box> boxes) {
+                throw new InternalError("thiếu phông chữ");
+            }
+        }, shown::add, persons::add);
+        loop.start();
+        await().atMost(2, SECONDS).untilAsserted(() -> assertThat(persons).containsExactly(jpeg));
+    }
+
     @Test void detectionSurvivesABrokenPicture() {
         play(persons::add, -1, 0.9);
         assertThat(persons).hasSize(1);

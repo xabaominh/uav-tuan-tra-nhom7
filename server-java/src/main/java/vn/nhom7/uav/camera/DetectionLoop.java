@@ -62,6 +62,16 @@ class DetectionLoop {
         }
     }
 
+    /** Máy chủ Linux thiếu phông chữ thì không vẽ được. Ảnh không có khung vẫn hơn là không báo có người. */
+    private byte[] drawn(byte[] jpeg, List<Box> boxes) {
+        try {
+            return detector.draw(jpeg, boxes);
+        } catch (Exception | LinkageError | InternalError e) {
+            log.warn("Không vẽ được khung lên ảnh: {}", e.toString());
+            return jpeg;
+        }
+    }
+
     private void look(byte[] jpeg) {
         List<Box> boxes;
         try {
@@ -83,7 +93,7 @@ class DetectionLoop {
         }
         if (!boxes.isEmpty() && (Collections.frequency(recent, true) >= NEED || boxes.stream().anyMatch(b -> b.score() >= SURE))) {
             try {
-                onPerson.accept(detector.draw(jpeg, boxes));
+                onPerson.accept(drawn(jpeg, boxes));
             } catch (Exception e) {             // hỏng một lần báo, vẫn phải nhận diện tiếp
                 log.warn("Không báo được có người: {}", e.toString());
             }
