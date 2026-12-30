@@ -92,6 +92,19 @@ def lo_trinh_dang_giao():
     return asyncio.run(main.uav_state(None))["mission"]
 
 
+def nhan_duoc(ws, loai):
+    return [t["data"] for t in ws.nhan if t["type"] == loai]
+
+
+def su_kien(**them):
+    d = dict(kind="CRASH", level="critical", lat=21, lon=105, message="UAV bị lật", **them)
+    asyncio.run(main.handle_raw("uav/thu/event", json.dumps(d)))
+
+
+def cac_canh_bao():
+    return asyncio.run(main.alerts(50, None))
+
+
 def lo_trinh_da_luu():
     return [json.loads(r["data"]) for r in main.rows("SELECT data FROM current_mission")]
 
@@ -190,6 +203,110 @@ def test_person_alert_saved_when_picture_cannot_be():
     main.SNAP_DIR = Path(tam.name) / "khong-co"      # thư mục ảnh bị xóa hoặc ổ đĩa đầy
     asyncio.run(main.on_camera_person(b"anh"))
     assert [(c["kind"], c["snapshot"]) for c in asyncio.run(main.alerts(50, None))] == [("INTRUDER", False)]
+
+def test_other_pages_get_the_new_route():
+    ws = WS(); main.live.sockets.add(ws)
+    giao_lo_trinh()
+    assert nhan_duoc(ws, "mission") == [LO_TRINH], "trang khác vẫn vẽ lộ trình cũ"
+
+def test_other_pages_hear_that_an_alert_was_handled():
+    ma = main.save_alert("CRASH", "critical", 0, 0, "thử")
+    ws = WS(); main.live.sockets.add(ws)
+    asyncio.run(main.ack_alert(ma, None))
+    assert nhan_duoc(ws, "alert_acked") == [{"id": ma}]
+    assert cac_canh_bao()[0]["acked"] is True
+
+def test_alert_shown_at_once_while_database_busy():
+    ws = WS(); main.live.sockets.add(ws)
+    with db_bi_khoa():
+        bat_dau = time.monotonic(); su_kien(); mat = time.monotonic() - bat_dau
+        assert [c["kind"] for c in nhan_duoc(ws, "alert")] == ["CRASH"], "trang chưa thấy cảnh báo"
+        assert mat < 0.9, f"cảnh báo hiện muộn {mat:.1f} giây"
+        assert [c["kind"] for c in cac_canh_bao()] == ["CRASH"], "trang mở sau không thấy cảnh báo"
+    asyncio.run(main.beat())
+    assert [r["kind"] for r in main.rows("SELECT kind FROM alerts")] == ["CRASH"], "không ghi lại khi cơ sở dữ liệu rảnh"
+    assert len(cac_canh_bao()) == 1
+
+def test_alert_can_be_handled_while_database_busy():
+    with db_bi_khoa():
+        su_kien(); ma = cac_canh_bao()[0]["id"]
+        asyncio.run(main.ack_alert(ma, None))
+    asyncio.run(main.beat())
+    assert [r["acked"] for r in main.rows("SELECT acked FROM alerts")] == [1]
+
+def test_one_picture_per_person_while_database_busy():
+    main.SNAP_DIR = Path(tam.name) / "anh-khi-ban"; main.SNAP_DIR.mkdir()
+    telemetry(state="PATROL", alt=10)
+    async def nam_lan():
+        for _ in range(5):
+            try:
+                await main.on_camera_person(b"anh")
+            except sqlite3.Error:
+                pass
+    with db_bi_khoa():
+        asyncio.run(nam_lan())
+    assert len(list(main.SNAP_DIR.iterdir())) == 1, "mỗi khung hình để lại một ảnh thừa"
+    assert [(c["kind"], c["snapshot"]) for c in cac_canh_bao()] == [("INTRUDER", True)]
+
+def test_uav_hears_which_alerts_arrived():
+    su_kien(id=7); su_kien(id=8)
+    assert main.client.da_gui[-1] == [7, 8], "UAV không biết cảnh báo nào đã tới nơi"
+    main.client.da_gui.clear(); asyncio.run(main.beat())
+    assert main.client.da_gui == [[7, 8]], "nhịp phải nhắc lại, vì tin trước có thể đã mất"
+
+def test_alert_sent_again_is_not_doubled():
+    ws = WS(); main.live.sockets.add(ws)
+    su_kien(id=7); su_kien(id=7)
+    assert len(cac_canh_bao()) == 1 and len(nhan_duoc(ws, "alert")) == 1
+    su_kien(); su_kien()                             # UAV ảo không gửi id: hai lần là hai cảnh báo
+    assert len(cac_canh_bao()) == 3
+
+def test_command_is_stamped_with_the_uav_clock():
+    ws = WS(); main.live.sockets.add(ws)
+    dat_gio(1000); telemetry(ms=5000)
+    dat_gio(1003); asyncio.run(main.command(main.Command(type="TAKEOFF"), {"token": "a", "username": "admin"}))
+    assert main.client.da_gui[-1].get("at") == 8000, "UAV không có cách biết lệnh đã cũ"
+    assert "ms" not in nhan_duoc(ws, "telemetry")[0]
+
+def gui_http(duong, than):
+    """Gửi một yêu cầu POST thẳng vào ứng dụng, không mở cổng mạng. Trả về mã HTTP."""
+    token = asyncio.run(main.login(main.Login(username="admin", password="chi-de-thu")))["token"]
+    tra_loi = []
+    async def nhan():
+        return {"type": "http.request", "body": than.encode()}
+    async def tra(tin):
+        tra_loi.append(tin)
+    try:
+        asyncio.run(main.app({
+            "type": "http", "http_version": "1.1", "method": "POST", "scheme": "http", "path": duong,
+            "query_string": b"", "headers": [(b"content-type", b"application/json"),
+                                             (b"authorization", f"Bearer {token}".encode())]}, nhan, tra))
+    except Exception:
+        pass                             # mã 500 đã nằm trong câu trả lời
+    return tra_loi[0]["status"]
+
+def test_stick_must_be_a_real_number():
+    telemetry(state="MANUAL", alt=10)
+    for v in ("NaN", "1e999"):
+        ma = gui_http("/api/uavs/thu/command", '{"type": "MANUAL", "params": {"forward": %s}}' % v)
+        assert (ma, main.client.da_gui) == (422, []), (v, ma, main.client.da_gui)
+    assert gui_http("/api/uavs/thu/command", '{"type": "MANUAL", "params": {"forward": 1}}') == 200
+
+def test_env_file_saved_by_notepad():
+    main.HERE = Path(tam.name)                       # Notepad có thể thêm dấu BOM ở đầu tệp
+    (main.HERE / ".env").write_text("THU_DONG_DAU=1\nTHU_DONG_HAI=2\n", encoding="utf-8-sig")
+    main.load_env()
+    assert (os.environ.get("THU_DONG_DAU"), os.environ.get("THU_DONG_HAI")) == ("1", "2")
+
+def test_new_password_ends_old_sessions():
+    main.end_sessions_of_old_password()
+    token = asyncio.run(main.login(main.Login(username="admin", password="chi-de-thu")))["token"]
+    main.end_sessions_of_old_password(); assert main.find_session(token), "mở lại máy chủ mà mất phiên"
+    main.ADMIN_PASS = "mat-khau-moi"
+    try:
+        main.end_sessions_of_old_password(); assert not main.find_session(token), "mật khẩu cũ vẫn vào được"
+    finally:
+        main.ADMIN_PASS = "chi-de-thu"
 
 def chay_camera(nguon, khi_thay_nguoi, cu=None):
     """Cho nguồn phát hết ảnh qua mô hình luôn thấy một người."""

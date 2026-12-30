@@ -36,6 +36,9 @@ const float GPS_TIMEOUT_S = 2;       // mất GPS lâu hơn mức này thì hạ
 const float ARRIVE_M = 1.5;          // coi là đã tới điểm
 const float DEFAULT_ALT = 15;        // m
 const float MIN_ALT = 3, MAX_ALT = 50;
+const float LOW_M = 0.5;             // lái tay mà thấp hơn mức này thì coi là đang ở sát đất (đo lệch tối đa 0,25 m)
+const float LOW_TIMEOUT_S = 3;       // ở sát đất lâu hơn mức này mà không bay lên thì hạ cánh hẳn
+const int32_t LATE_MS = 10000;       // lệnh tới muộn hơn mức này thì bỏ
 const int MAX_WP = 16;
 const int MAX_EVENTS = 8;
 
@@ -56,7 +59,13 @@ struct Inputs {
   bool still = true;       // nằm yên, không rơi và không quay
 };
 
-struct Event { const char* kind; const char* level; const char* message; LatLon pos; };
+struct Event { const char* kind; const char* level; const char* message; LatLon pos; uint32_t id; };
+
+// `at` là giờ gửi lệnh tính theo đồng hồ của UAV. Giờ ở tương lai nghĩa là lệnh gửi từ trước khi UAV khởi động lại.
+inline bool tooLate(uint32_t at, uint32_t now) {
+  int32_t late = (int32_t)(now - at);
+  return late > LATE_MS || late < -LATE_MS;
+}
 
 class Flight {
  public:
@@ -67,6 +76,7 @@ class Flight {
   Target target;           // điều bộ điều khiển phải bám theo
   int wp = 0, wpCount = 0;
   Inputs in;
+  uint32_t eventId = 0;    // id của cảnh báo mới nhất. sketch.ino cho bắt đầu ở một số ngẫu nhiên
 
   explicit Flight(LatLon home) : home_(home) {}
 
@@ -110,7 +120,7 @@ class Flight {
       if (in.tilt > TILT_LIMIT) return "UAV đang nghiêng quá mức";
       if (!in.gps) return "Chưa có tín hiệu GPS";
       wp = 0;
-      linkLost_ = gpsLost_ = 0;
+      linkLost_ = gpsLost_ = lowFor_ = 0;
       onGround = false;
       target = Target();
       target.motorsOn = true;
@@ -210,12 +220,18 @@ class Flight {
     steer(vx, vy, dt);
   }
 
-  bool popEvent(Event& out) {
-    if (!evCount_) return false;
-    out = events_[0];
-    for (int i = 1; i < evCount_; i++) events_[i - 1] = events_[i];
-    evCount_--;
+  // ESP32 gửi MQTT mà không biết bản tin có tới nơi không, nên giữ từng cảnh báo tới khi máy chủ báo đã nhận.
+  bool nextEvent(Event& out) {             // cảnh báo tiếp theo chưa gửi
+    if (evSent_ >= evCount_) return false;
+    out = events_[evSent_++];
     return true;
+  }
+
+  void resendEvents() { evSent_ = 0; }
+
+  void confirmEvent(uint32_t id) {
+    for (int i = 0; i < evCount_; i++)
+      if (events_[i].id == id) { dropEvent(i); return; }
   }
 
  private:
@@ -224,12 +240,12 @@ class Flight {
   float wpX_[MAX_WP], wpY_[MAX_WP];
   float targetAlt_ = DEFAULT_ALT;
   float gpsLost_ = 0, stillFor_ = 0, linkLost_ = 0,
-        clearFor_ = 0, avoidFor_ = 0, moveAge_ = 99, motionQuiet_ = 99;
+        clearFor_ = 0, avoidFor_ = 0, moveAge_ = 99, motionQuiet_ = 99, lowFor_ = 0;
   float mvF_ = 0, mvR_ = 0, mvU_ = 0, mvY_ = 0;
   float avoidHeading_ = 0;
   State resume_ = PATROL;
   Event events_[MAX_EVENTS];
-  int evCount_ = 0;
+  int evCount_ = 0, evSent_ = 0;           // đang giữ bao nhiêu, trong đó bao nhiêu cái đầu đã gửi
 
   double cosHome() const { return cos(home_.lat * M_PI / 180); }
   // Đang quay về thì phải vào hẳn trong 2 km mới nhận lái tay lại, tránh báo lặp ở mép
@@ -237,7 +253,13 @@ class Flight {
   void clearMove() { mvF_ = mvR_ = mvU_ = mvY_ = 0; }
 
   void push(const char* type, const char* level, const char* msg) {
-    if (evCount_ < MAX_EVENTS) events_[evCount_++] = {type, level, msg, pos()};
+    if (evCount_ == MAX_EVENTS && evSent_) dropEvent(0);     // đầy thì bỏ cái cũ nhất đã gửi ít nhất một lần
+    if (evCount_ < MAX_EVENTS) events_[evCount_++] = {type, level, msg, pos(), ++eventId};
+  }
+
+  void dropEvent(int i) {
+    if (i < evSent_) evSent_--;
+    for (evCount_--; i < evCount_; i++) events_[i] = events_[i + 1];
   }
 
   void emergency(const char* why, const char* kind = "EMERGENCY") {
@@ -339,6 +361,13 @@ class Flight {
   void manual(float& vx, float& vy, float dt) {
     moveAge_ += dt;
     if (moveAge_ > MOVE_TIMEOUT_S) clearMove();
+    // Nhận lái tay lúc chưa rời đất hoặc vừa chạm đất mà không bay lên: hạ cánh hẳn, kẻo động cơ cứ quay
+    lowFor_ = alt < LOW_M && mvU_ <= 0 ? lowFor_ + dt : 0;
+    if (lowFor_ > LOW_TIMEOUT_S) {
+      state = LAND;
+      land(dt);
+      return;
+    }
     target.yaw = wrapPi(target.yaw + mvY_ * 60 * DEG * dt);
     float f = in.distance < OBSTACLE_CM ? fminf(mvF_, 0) : mvF_;  // chặn tiến khi có vật cản
     f = fminf(f, sightSpeed() / MANUAL_MS);

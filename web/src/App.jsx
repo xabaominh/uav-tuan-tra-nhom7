@@ -9,6 +9,22 @@ import View3D from './View3D.jsx'
 
 const ACK_TIMEOUT = 5000    // mili giây chờ UAV trả lời một lệnh
 
+// Danh sách tải một lần khi mở trang. list là null khi chưa có dữ liệu
+function useList(path) {
+  const [list, setList] = useState(null)
+  const [error, setError] = useState('')
+  const load = useCallback(() => api(path).then((l) => { setList(l); setError('') }, (e) => setError(e.message)), [path])
+  useEffect(() => { load() }, [load])
+  return { list, error, load }
+}
+
+// Nói rõ danh sách trống vì chưa có gì, đang tải hay không tải được
+function Empty({ list, error, children }) {
+  if (error) return <p className="error" role="alert">Không tải được: {error}</p>
+  if (!list) return <p className="muted">Đang tải...</p>
+  return list.length === 0 && <p className="muted">{children}</p>
+}
+
 const withWorld = (fn) => import('./world.js').then(({ getWorld }) => fn(getWorld())).catch(() => {})
 
 export default function App() {
@@ -46,7 +62,7 @@ function Dashboard() {
   const [online, setOnline] = useState(false)
   const [tele, setTele] = useState(null)
   const [track, setTrack] = useState([])
-  const [alerts, setAlerts] = useState([])
+  const [alerts, setAlerts] = useState(null)    // null: chưa tải được lần nào
   const [mission, setMission] = useState(null)  // lộ trình vừa giao
   const [notice, setNotice] = useState(null)
   const [camera, setCamera] = useState(null)    // {on, source, detector}
@@ -54,6 +70,9 @@ function Dashboard() {
   const [source, setSource] = useState({ kind: '3d' })
   const pending = useRef({})                    // cmd_id -> {name, onOk, timer}, chờ UAV trả lời
   const early = useRef({})                      // trả lời tới trước khi máy chủ báo cmd_id
+  const warn = useCallback((e) => setNotice({ bad: true, text: e.message }), [])
+
+  const markAcked = useCallback((id) => setAlerts((a) => a?.map((x) => (x.id === id ? { ...x, acked: true } : x)) ?? a), [])
 
   const settle = useCallback((id, ack) => {
     const p = pending.current[id]
@@ -71,9 +90,9 @@ function Dashboard() {
         setOnline(s.online)
         if (s.state) setTele(s)
         setMission(s.mission)
-      })
+      }).catch(warn)
       // Giữ cảnh báo vừa tới qua WebSocket trong lúc chờ danh sách
-      api('/alerts').then((list) => setAlerts((a) => [...a.filter((x) => x.id > (list[0]?.id ?? 0)), ...list]))
+      api('/alerts').then((list) => setAlerts((a) => [...(a ?? []).filter((x) => x.id > (list[0]?.id ?? 0)), ...list])).catch(warn)
     }
     load()
     let prev = null, stale
@@ -88,10 +107,12 @@ function Dashboard() {
       }
       if (type === 'alert') {
         // Máy chủ gửi lại cùng id khi cảnh báo có thêm ảnh hoặc thêm nguồn phát hiện
-        setAlerts((a) => (a.some((x) => x.id === data.id) ? a.map((x) => (x.id === data.id ? data : x)) : [data, ...a]))
+        setAlerts((a) => (a?.some((x) => x.id === data.id) ? a.map((x) => (x.id === data.id ? data : x)) : [data, ...(a ?? [])]))
         if (!seen.has(data.id)) setNotice({ bad: data.level !== 'info', text: data.message })
         seen.add(data.id)
       }
+      if (type === 'alert_acked') markAcked(data.id)
+      if (type === 'mission') setMission(data)       // có thể do trang khác giao
       if (type === 'camera') { setCamera(data); if (!data.on) setBoxes([]) }
       if (type === 'detection') {
         setBoxes(data.boxes)
@@ -103,7 +124,7 @@ function Dashboard() {
         else early.current = { [data.cmd_id]: data }
       }
     }, load)     // lúc mất kết nối có thể đã có cảnh báo hoặc lộ trình mới
-  }, [settle])
+  }, [settle, warn, markAcked])
 
   // Camera chạy ở mọi thẻ của trang, để app và desktop vẫn có hình
   useEffect(() => {
@@ -125,20 +146,15 @@ function Dashboard() {
       const timer = setTimeout(() => setNotice({ bad: true, text: `${name}: UAV chưa trả lời, có thể chưa nhận được lệnh` }), ACK_TIMEOUT)
       pending.current[r.cmd_id] = { name, onOk, timer }
       if (early.current[r.cmd_id]) settle(r.cmd_id, early.current[r.cmd_id])
-    } catch (e) {
-      setNotice({ bad: true, text: e.message })
-    }
-  }, [uav, settle])
+    } catch (e) { warn(e) }
+  }, [uav, settle, warn])
   const command = (type) => send('/command', { type, params: {} }, COMMAND[type])
   const assign = (m) => send('/mission', { mission_id: m.id }, `Giao lộ trình ${m.name}`, () => { setMission(m); setTab('live') })
   const situation = (action) =>
-    api(`/uavs/${uav.id}/sim`, { method: 'POST', body: { action } }).catch((e) => setNotice({ bad: true, text: e.message }))
-  const ack = async (id) => {
-    await api(`/alerts/${id}/ack`, { method: 'POST' })
-    setAlerts((a) => a.map((x) => (x.id === id ? { ...x, acked: true } : x)))
-  }
+    api(`/uavs/${uav.id}/sim`, { method: 'POST', body: { action } }).catch(warn)
+  const ack = (id) => api(`/alerts/${id}/ack`, { method: 'POST' }).then(() => markAcked(id), warn)
   const logout = async () => { await api('/logout', { method: 'POST' }).catch(() => {}); setToken(null); location.reload() }
-  const waiting = alerts.filter((a) => !a.acked && a.level !== 'info').length
+  const waiting = alerts?.filter((a) => !a.acked && a.level !== 'info').length
 
   return (
     <>
@@ -213,9 +229,9 @@ function Live({ tele, online, track, mission, command, alerts, camera, boxes, so
         )}
         <section>
           <h3>Cảnh báo gần đây</h3>
-          {alerts.length === 0 && <p className="muted">Chưa có cảnh báo.</p>}
+          <Empty list={alerts}>Chưa có cảnh báo.</Empty>
           <ul className="recent">
-            {alerts.slice(0, 5).map((a) => <li key={a.id} className={a.level}>{a.message}<small>{time(a.ts)}</small></li>)}
+            {alerts?.slice(0, 5).map((a) => <li key={a.id} className={a.level}>{a.message}<small>{time(a.ts)}</small></li>)}
           </ul>
         </section>
       </aside>
@@ -239,11 +255,9 @@ function StopButton({ disabled, onStop }) {
 }
 
 function Missions({ assign }) {
-  const [list, setList] = useState([])
+  const { list, error: loadError, load } = useList('/missions')
   const [points, setPoints] = useState([])
   const [error, setError] = useState('')
-  const load = () => api('/missions').then(setList)
-  useEffect(() => { load() }, [])
   const save = async (e) => {
     e.preventDefault()
     const f = new FormData(e.target)
@@ -252,9 +266,9 @@ function Missions({ assign }) {
       e.target.reset(); setPoints([]); setError(''); load()
     } catch (err) { setError(err.message) }
   }
-  const remove = async (m) => {
+  const remove = (m) => {
     if (!confirm(`Xóa lộ trình "${m.name}"?`)) return
-    await api(`/missions/${m.id}`, { method: 'DELETE' }); load()
+    api(`/missions/${m.id}`, { method: 'DELETE' }).then(load, (e) => setError(e.message))
   }
   return (
     <div className="split">
@@ -273,9 +287,9 @@ function Missions({ assign }) {
         </form>
         <section>
           <h3>Đã lưu</h3>
-          {list.length === 0 && <p className="muted">Chưa có lộ trình nào.</p>}
+          <Empty list={list} error={loadError}>Chưa có lộ trình nào.</Empty>
           <ul className="list">
-            {list.map((m) => (
+            {list?.map((m) => (
               <li key={m.id}>
                 <span>{m.name}<small>{m.points.length} điểm, cao {m.alt} m</small></span>
                 <button onClick={() => assign(m)}>Giao cho UAV</button>
@@ -290,7 +304,7 @@ function Missions({ assign }) {
 }
 
 function Alerts({ alerts, ack }) {
-  if (!alerts.length) return <p className="page muted">Chưa có cảnh báo. Cảnh báo từ UAV sẽ hiện ở đây.</p>
+  if (!alerts?.length) return <div className="page"><Empty list={alerts}>Chưa có cảnh báo. Cảnh báo từ UAV sẽ hiện ở đây.</Empty></div>
   return (
     <div className="page">
       <table>
@@ -313,20 +327,24 @@ function Alerts({ alerts, ack }) {
 }
 
 function History() {
-  const [flights, setFlights] = useState([])
-  const [commands, setCommands] = useState([])
+  const flights = useList('/flights')
+  const commands = useList('/commands')
   const [chosen, setChosen] = useState(null)
   const [track, setTrack] = useState([])
-  useEffect(() => { api('/flights').then(setFlights); api('/commands').then(setCommands) }, [])
-  const open = async (f) => { setChosen(f.id); setTrack(await api(`/flights/${f.id}/track`)) }
+  const [error, setError] = useState('')
+  const open = (f) => {
+    setChosen(f.id); setTrack([]); setError('')
+    api(`/flights/${f.id}/track`).then(setTrack, (e) => setError(e.message))
+  }
   return (
     <div className="split">
       <Map track={track} uav={track.at(-1)} fitTrack />
       <aside>
         <h3>Chuyến bay</h3>
-        {flights.length === 0 && <p className="muted">Chưa có chuyến bay nào.</p>}
+        {error && <p className="error" role="alert">{error}</p>}
+        <Empty {...flights}>Chưa có chuyến bay nào.</Empty>
         <ul className="list">
-          {flights.map((f) => (
+          {flights.list?.map((f) => (
             <li key={f.id} className={chosen === f.id ? 'chosen' : ''}>
               <span>{time(f.started)}
                 <small>{f.ended ? `${Math.round(f.ended - f.started)} giây` : 'Đang bay'}, cao nhất {f.max_alt ?? 0} m, pin thấp nhất {f.min_battery ?? 0}%</small>
@@ -336,8 +354,9 @@ function History() {
           ))}
         </ul>
         <h3>Lệnh đã gửi</h3>
+        <Empty {...commands}>Chưa gửi lệnh nào.</Empty>
         <ul className="recent">
-          {commands.map((c) => (
+          {commands.list?.map((c) => (
             <li key={c.id} className={c.ok === 0 ? 'warning' : ''}>
               {COMMAND[c.type] ?? c.type}: {c.ok === 1 ? 'đã nhận' : c.ok === 0 ? c.reason : 'chưa có trả lời'}
               <small>{time(c.ts)}</small>

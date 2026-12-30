@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -12,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uav_dieu_khien/man_hinh/dang_nhap.dart';
 import 'package:uav_dieu_khien/man_hinh/dien_thoai.dart';
 import 'package:uav_dieu_khien/man_hinh/may_tinh.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 final lenhDaGui = <Map<String, dynamic>>[];
 
@@ -44,8 +46,126 @@ DieuKhien dkSanSang([KetNoi? k]) => DieuKhien(k ?? ketNoiGia())
   ..noiMayChu = true
   ..xuLyTin(bay('PATROL'));
 
+class KetNoiDem extends KetNoi {
+  int soLanNoi = 0;
+  KetNoiDem(super.diaChi, {super.client});
+
+  @override
+  WebSocketChannel moLuong() {
+    soLanNoi++;
+    return super.moLuong();
+  }
+}
+
+/// Máy chủ nhận đăng nhập, còn lại trả lời theo [traLoi].
+Future<KetNoiDem> daDangNhap(
+  http.Response Function(http.Request) traLoi,
+) async {
+  final k = KetNoiDem(
+    'http://127.0.0.1:1', // không có gì ở cổng này nên WebSocket luôn bị từ chối
+    client: MockClient(
+      (r) async => r.url.path == '/api/login'
+          ? http.Response('{"token":"t1"}', 200)
+          : traLoi(r),
+    ),
+  );
+  await k.dangNhap('admin', 'x');
+  return k;
+}
+
+http.Response duLieuDau(http.Request r) => http.Response(
+  r.url.path == '/api/uavs' ? '[{"id":"uav1","online":true}]' : '[]',
+  200,
+);
+
 void main() {
   setUp(lenhDaGui.clear);
+
+  test('WebSocket bị từ chối vì phiên hết hạn thì thôi nối lại', () async {
+    var hetHan = false;
+    final k = await daDangNhap(
+      (r) => hetHan ? http.Response('{}', 401) : duLieuDau(r),
+    );
+    final dk = DieuKhien(k);
+    final xong = Completer<void>();
+    dk.addListener(() {
+      if (dk.hetPhien && !xong.isCompleted) xong.complete();
+    });
+    await dk.batDau();
+    hetHan = true;
+    await xong.future.timeout(const Duration(seconds: 10));
+    expect(dk.raLenhDuoc, isFalse);
+    final luc = k.soLanNoi;
+    await Future<void>.delayed(const Duration(milliseconds: 2500));
+    expect(k.soLanNoi, luc);
+    dk.dispose();
+  });
+
+  test('máy chủ tắt thì giữ phiên và cứ nối lại', () async {
+    var tat = false;
+    var soLanHoi = 0;
+    final dk = DieuKhien(
+      await daDangNhap((r) {
+        if (!tat) return duLieuDau(r);
+        soLanHoi++;
+        throw http.ClientException('máy chủ tắt');
+      }),
+    );
+    final bao = <String>[];
+    dk.thongBao.listen(bao.add);
+    await dk.batDau();
+    tat = true;
+    for (var i = 0; i < 100 && soLanHoi < 2; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(soLanHoi, greaterThanOrEqualTo(2));
+    expect(dk.hetPhien, isFalse);
+    expect(bao, isEmpty); // không hiện thông báo sau mỗi lần thử
+    dk.dispose();
+  });
+
+  for (final (ten, man) in <(String, Widget Function(DieuKhien))>[
+    ('điện thoại', ManDienThoai.new),
+    ('desktop', ManMayTinh.new),
+  ]) {
+    testWidgets('$ten: phiên hết hạn thì về màn đăng nhập và nói rõ', (
+      t,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      t.view.physicalSize = const Size(1400, 900);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      final dk = dkSanSang(await daDangNhap((_) => http.Response('{}', 401)));
+      final manHinh = man(dk);
+      await t.pumpWidget(MaterialApp(home: manHinh));
+      await dk.lenh('RTL', 'Quay về');
+      await t.pumpAndSettle();
+      expect(find.byType(ManDangNhap), findsOneWidget);
+      expect(find.text('Phiên đăng nhập đã hết hạn'), findsOneWidget);
+      expect(find.byWidget(manHinh), findsNothing);
+    });
+  }
+
+  testWidgets('desktop: phiên hết hạn mà còn bản ghi thì ở lại để xuất CSV', (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    t.view.physicalSize = const Size(1400, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final dk = dkSanSang(await daDangNhap((_) => http.Response('{}', 401)));
+    await t.pumpWidget(MaterialApp(home: ManMayTinh(dk)));
+    dk.batTatGhi();
+    dk.xuLyTin(bay('PATROL'));
+    await dk.lenh('RTL', 'Quay về');
+    await t.pumpAndSettle();
+    expect(find.byType(ManDangNhap), findsNothing);
+    expect(find.text('Phiên đã hết hạn'), findsOneWidget);
+    expect(dk.banGhi, hasLength(1));
+    await t.tap(find.byTooltip('Đăng xuất'));
+    await t.pumpAndSettle();
+    expect(find.byType(ManDangNhap), findsOneWidget);
+  });
 
   test('telemetry cập nhật số liệu và chỉ ghi khi bật ghi', () {
     final dk = dkSanSang();
@@ -125,6 +245,56 @@ void main() {
     expect(lenhDaGui, isEmpty);
     await t.sendKeyUpEvent(LogicalKeyboardKey.keyW);
     await t.pumpWidget(const SizedBox());
+  });
+
+  test('địa chỉ gõ thiếu http:// vẫn nối đúng máy chủ', () async {
+    for (final (go, dung) in [
+      ('192.168.1.5:8000', 'http://192.168.1.5:8000'),
+      (' localhost:8000/ ', 'http://localhost:8000'),
+      ('https://uav.example.com/', 'https://uav.example.com'),
+    ]) {
+      final duong = <String>[];
+      final k = KetNoi(
+        go,
+        client: MockClient((r) async {
+          duong.add('${r.url}');
+          return http.Response('{"token":"t1"}', 200);
+        }),
+      );
+      await k.dangNhap('admin', 'x');
+      expect(k.diaChi, dung);
+      expect(duong, ['$dung/api/login']);
+    }
+  });
+
+  test('địa chỉ gõ sai thì báo không kết nối được', () async {
+    final k = KetNoi(
+      '192.168.1.5:80a0',
+      client: MockClient((_) async => http.Response('{"token":"t1"}', 200)),
+    );
+    await expectLater(
+      k.dangNhap('admin', 'x'),
+      throwsA(
+        isA<LoiApi>().having(
+          (e) => e.noiDung,
+          'nội dung',
+          contains('Không kết nối được'),
+        ),
+      ),
+    );
+  });
+
+  test('cảnh báo được xử lý ở máy khác thì ở đây cũng hết chờ', () {
+    final dk = dkSanSang();
+    for (final id in [1, 2]) {
+      dk.xuLyTin(
+        tin('alert', {'id': id, 'ts': 1, 'kind': 'CRASH', 'level': 'critical'}),
+      );
+    }
+    dk.xuLyTin(tin('alert_acked', {'id': 1}));
+    expect(dk.soChuaXem, 1);
+    expect(dk.canhBao.map((c) => c.id), [2, 1]);
+    dk.dispose();
   });
 
   test('lỗi 409 hiện chi tiết từ máy chủ', () async {

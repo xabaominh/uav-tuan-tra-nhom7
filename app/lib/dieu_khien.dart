@@ -18,6 +18,7 @@ class DieuKhien extends ChangeNotifier {
   String? uav;
   bool uavTrucTuyen = false;
   bool noiMayChu = false;
+  bool hetPhien = false; // phải đăng nhập lại
   DuLieuBay? moiNhat;
   final List<DuLieuBay> lichSu = [];
   final List<DuLieuBay> banGhi = [];
@@ -45,7 +46,7 @@ class DieuKhien extends ChangeNotifier {
   bool _daDong = false;
 
   int get soChuaXem => canhBao.where((c) => !c.daXem).length;
-  bool get raLenhDuoc => noiMayChu && uavTrucTuyen;
+  bool get raLenhDuoc => noiMayChu && uavTrucTuyen && !hetPhien;
 
   Future<void> batDau() async {
     final ds = await ketNoi.dsUav();
@@ -59,9 +60,11 @@ class DieuKhien extends ChangeNotifier {
 
   Future<void> _moLuong() async {
     if (_daDong) return;
+    var daMo = false;
     final l = _luong = ketNoi.moLuong();
     try {
       await l.ready;
+      daMo = true;
       if (_daDong) return;
       final noiLai = _lanThu > 0;
       _lanThu = 0;
@@ -77,8 +80,21 @@ class DieuKhien extends ChangeNotifier {
     if (_daDong) return;
     noiMayChu = false;
     notifyListeners();
+    if (hetPhien) return;
     _lanThu++;
     _hen = Timer(Duration(seconds: _lanThu.clamp(1, 5)), _moLuong);
+    if (!daMo) await _hoiPhien();
+  }
+
+  /// WebSocket không cho biết vì sao bị từ chối, nên hỏi qua HTTP xem có phải do hết phiên không.
+  Future<void> _hoiPhien() async {
+    try {
+      await ketNoi.dsUav();
+    } on HetPhien catch (e) {
+      _loi(e);
+    } catch (_) {
+      // Máy chủ tắt: cứ nối lại như đã hẹn.
+    }
   }
 
   /// Lấy lại những gì có thể đã bỏ lỡ trong lúc mất kết nối.
@@ -91,7 +107,7 @@ class DieuKhien extends ChangeNotifier {
       canhBao = await ketNoi.dsCanhBao();
       if (!_daDong) notifyListeners();
     } on LoiApi catch (e) {
-      _bao(e.noiDung);
+      _loi(e);
     }
   }
 
@@ -119,6 +135,8 @@ class DieuKhien extends ChangeNotifier {
         final cu = canhBao.any((x) => x.id == c.id);
         canhBao = [c, ...canhBao.where((x) => x.id != c.id)];
         if (!cu) _canhBaoMoi.add(c);
+      case 'alert_acked': // có người đánh dấu đã xử lý, có thể ở máy khác
+        _danhDauDaXem(d['id']);
       case 'status':
         uavTrucTuyen = d['online'] == true;
       case 'camera':
@@ -172,7 +190,7 @@ class DieuKhien extends ChangeNotifier {
         }
       });
     } on LoiApi catch (e) {
-      _bao(e.noiDung);
+      _loi(e);
     }
   }
 
@@ -186,7 +204,7 @@ class DieuKhien extends ChangeNotifier {
       if (som != null) _xuLyAck(ma, som);
       return true;
     } on LoiApi catch (e) {
-      _bao(e.noiDung);
+      _loi(e);
       return false;
     }
   }
@@ -194,16 +212,28 @@ class DieuKhien extends ChangeNotifier {
   Future<void> xacNhan(CanhBao c) async {
     try {
       await ketNoi.xacNhanCanhBao(c.id);
-      canhBao = [for (final x in canhBao) x.id == c.id ? x.danhDauDaXem() : x];
+      _danhDauDaXem(c.id);
       notifyListeners();
     } on LoiApi catch (e) {
-      _bao(e.noiDung);
+      _loi(e);
     }
+  }
+
+  void _danhDauDaXem(Object? id) {
+    canhBao = [for (final x in canhBao) x.id == id ? x.danhDauDaXem() : x];
   }
 
   void batTatGhi() {
     dangGhi = !dangGhi;
     if (dangGhi) banGhi.clear();
+    notifyListeners();
+  }
+
+  void _loi(LoiApi e) {
+    if (e is! HetPhien) return _bao(e.noiDung);
+    if (_daDong || hetPhien) return;
+    hetPhien = true;
+    _hen?.cancel();
     notifyListeners();
   }
 

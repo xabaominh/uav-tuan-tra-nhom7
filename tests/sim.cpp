@@ -136,7 +136,7 @@ int main() {
     } else if (d["topic"].is<const char*>()) {
       std::string data;
       serializeJson(d["data"], data);
-      if (handleMessage(uav.flight, d["topic"], (const uint8_t*)data.data(), data.size(), buf, sizeof buf))
+      if (handleMessage(uav.flight, d["topic"], (const uint8_t*)data.data(), data.size(), nowNs / 1000000, buf, sizeof buf))
         std::cout << "ack " << buf << "\n";
     } else {
       float most = 0;
@@ -145,8 +145,12 @@ int main() {
         most = fmaxf(most, uav.nav.tilt() / DEG);
       }
       Event e;
-      while (uav.flight.popEvent(e)) { writeEvent(e, buf, sizeof buf); std::cout << "event " << buf << "\n"; }
-      writeTelemetry(uav.flight, uav.nav.baroAlt, buf, sizeof buf);
+      while (uav.flight.nextEvent(e)) {
+        writeEvent(e, buf, sizeof buf);
+        std::cout << "event " << buf << "\n";
+        uav.flight.confirmEvent(e.id);
+      }
+      writeTelemetry(uav.flight, uav.nav.baroAlt, nowNs / 1000000, buf, sizeof buf);
       std::cout << "telemetry " << buf << "\n";
       // Vị trí thật trong mô phỏng, chỉ để kiểm thử so sánh
       const float* truth = (const float*)watches[pins["M1"]].user_data;    // body_t nằm đầu chip_t

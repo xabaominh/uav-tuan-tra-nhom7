@@ -91,7 +91,7 @@ async def mo_phong():
 
 
 async def lenh(req):
-    global luc_lai
+    global luc_lai, diem
     j = await req.json()
     loai, s = j["type"], uav["state"]
     ma = f"c{time.time_ns()}"
@@ -102,9 +102,12 @@ async def lenh(req):
         if s != "IDLE":
             loi = "UAV đang bay"
         else:
-            uav["state"] = "TAKEOFF"
+            uav["state"], diem = "TAKEOFF", 0
     elif loai == "RESET":
-        uav["state"] = "IDLE"
+        if s != "EMERGENCY":
+            loi = "UAV không ở trạng thái khẩn cấp"
+        else:
+            uav["state"] = "IDLE"
     elif loai == "ESTOP":
         uav["state"] = "EMERGENCY"
         await bao("EMERGENCY", "critical", "Người vận hành dừng khẩn cấp")
@@ -114,6 +117,8 @@ async def lenh(req):
         lai.update(j["params"])
         luc_lai = time.time()
         uav["state"] = "MANUAL"
+    elif loai == "START_PATROL" and diem >= len(LO_TRINH):
+        loi = "Không còn điểm tuần tra"
     else:
         uav["state"] = {"START_PATROL": "PATROL", "RTL": "RTL", "LAND": "LAND"}[loai]
 
@@ -136,6 +141,7 @@ async def xac_nhan(req):
     for c in canh_bao:
         if c["id"] == int(req.match_info["id"]):
             c["acked"] = True
+            await phat("alert_acked", dict(id=c["id"]))
     return web.json_response(dict(ok=True))
 
 

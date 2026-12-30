@@ -26,6 +26,9 @@ MAT_GPS_S = 2            # mất GPS lâu hơn mức này thì hạ cánh tại 
 MAT_GPS = "Mất tín hiệu GPS, UAV chỉ hạ cánh tại chỗ được"
 TOI_DIEM_M = 1.5
 CAO_MIN, CAO_MAX = 3, 50
+SAT_DAT_M = 0.5         # lái tay mà thấp hơn mức này thì coi là đang ở sát đất (đo lệch tối đa 0,25 m)
+SAT_DAT_S = 3           # ở sát đất lâu hơn mức này mà không bay lên thì hạ cánh hẳn
+MUON_MS = 10000         # lệnh tới muộn hơn mức này thì bỏ
 SAI_SO = 1e-6           # bù sai số khi cộng dồn 0,1 giây
 
 
@@ -43,6 +46,8 @@ class ChuyenBay:
         self.mat_noi = self.thoang = self.da_tranh = 0.0
         self.tuoi_lenh = self.im_ang = 99.0
         self.lai = [0, 0, 0, 0]        # tiến, phải, lên, xoay
+        self.sat_dat = 0.0
+        self.ms = 0.0                  # đồng hồ của UAV, tính từ lúc mở máy
         self.huong_tranh, self.sau_tranh = 0, "PATROL"
         self.su_kien = []
         self.cam_bien = dict(battery=100, distance=400, pitch=0, roll=0, tilt=0,
@@ -87,8 +92,11 @@ class ChuyenBay:
                 return "Ra ngoài phạm vi bay, UAV đang tự quay về"
             if not self.cam_bien["gps"]:
                 return MAT_GPS
+            lai = [tham_so.get(k, 0) for k in ("forward", "right", "up", "yaw")]
+            if not all(map(math.isfinite, lai)):      # json của Python đọc được cả NaN, kep() biến nó thành hết cỡ
+                return "Lệnh lái không hợp lệ"
             self.state = "MANUAL"
-            self.lai = [kep(tham_so.get(k, 0), -1, 1) for k in ("forward", "right", "up", "yaw")]
+            self.lai = [kep(v, -1, 1) for v in lai]
             self.tuoi_lenh = 0
             return
         if loai == "ESTOP":
@@ -115,7 +123,7 @@ class ChuyenBay:
             if not c["gps"]:
                 return "Chưa có tín hiệu GPS"
             self.dich = Dich(bat=True, x=c["x"], y=c["y"], yaw=math.radians(c["heading"]))
-            self.wp, self.mat_noi, self.mat_gps, self.cham_dat, self.state = 0, 0, 0, False, "TAKEOFF"
+            self.wp, self.mat_noi, self.mat_gps, self.sat_dat, self.cham_dat, self.state = 0, 0, 0, 0, False, "TAKEOFF"
             return
         if s == "IDLE":
             return "UAV chưa cất cánh"
@@ -144,7 +152,11 @@ class ChuyenBay:
 
     def xu_ly(self, duoi, d):
         """Nhận bản tin command hoặc mission, trả về bản tin ack."""
-        if duoi == "mission":
+        # `at` là giờ gửi tính theo đồng hồ của UAV. Giờ ở tương lai: lệnh gửi từ trước khi UAV khởi động lại.
+        # Lệnh kẹt trong mạng rồi mới tới thì bỏ, trừ dừng khẩn cấp: thà dừng muộn còn hơn không dừng
+        if abs(self.ms - d.get("at", self.ms)) > MUON_MS and d.get("type") != "ESTOP":
+            loi = "Lệnh tới quá muộn nên UAV bỏ qua, hãy gửi lại"
+        elif duoi == "mission":
             loi = self.giao_lo_trinh(d.get("points") or [], d.get("alt", 15))
         else:
             loi = self.lenh(d.get("type", ""), d.get("params") or {})
@@ -263,6 +275,7 @@ class ChuyenBay:
 
     def cap_nhat(self, dt):
         c = self.cam_bien
+        self.ms += dt * 1000
         self.x, self.y, self.heading = c["x"], c["y"], c["heading"]
         self.alt = 0.0 if self.cham_dat else max(c["alt"], 0)
         self.speed = 0.0 if self.cham_dat else math.hypot(c["vx"], c["vy"])
@@ -338,6 +351,12 @@ class ChuyenBay:
         if self.tuoi_lenh > LAI_TAY_HET_HAN_S - SAI_SO:
             self.lai = [0] * 4
         tien, phai, len_, xoay = self.lai
+        # Nhận lái tay lúc chưa rời đất hoặc vừa chạm đất mà không bay lên: hạ cánh hẳn, kẻo động cơ cứ quay
+        self.sat_dat = self.sat_dat + dt if self.alt < SAT_DAT_M and len_ <= 0 else 0
+        if self.sat_dat > SAT_DAT_S + SAI_SO:
+            self.state = "LAND"
+            self.ha_canh(dt)
+            return 0, 0
         d = self.dich
         d.yaw = goc(d.yaw + xoay * math.radians(60) * dt)
         # Đang thấp hơn 3 m (cất hoặc hạ cánh dở) thì giữ nguyên hoặc cho lên dần, không nhảy lên 3 m
@@ -358,7 +377,7 @@ class ChuyenBay:
                     heading=round(self.heading) % 360, speed=round(self.speed, 1), pitch=round(c["pitch"], 1), roll=round(c["roll"], 1),
                     battery=round(c["battery"]), distance=round(c["distance"]), motion=c["motion"],
                     gps=c["gps"], sats=c["sats"],
-                    wp=self.wp, wpCount=len(self.diem))
+                    wp=self.wp, wpCount=len(self.diem), ms=round(self.ms))
 
 
 class Uav:

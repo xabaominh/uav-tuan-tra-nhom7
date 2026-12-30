@@ -3,15 +3,25 @@
 #include <ArduinoJson.h>
 #include "uav.h"
 
-// Xử lý một bản tin tới. Trả về độ dài bản tin ack đã ghi vào `ack`, 0 nếu không cần trả lời.
-inline size_t handleMessage(Flight& f, const char* topicTail, const uint8_t* data, size_t len,
+// Nhịp của máy chủ là danh sách id các cảnh báo nó vừa nhận được, ví dụ [12,13]
+inline void handleHeartbeat(Flight& f, const uint8_t* data, size_t len) {
+  JsonDocument doc;
+  if (deserializeJson(doc, data, len)) return;
+  for (JsonVariant id : doc.as<JsonArray>()) f.confirmEvent(id.as<uint32_t>());
+}
+
+// Xử lý một bản tin tới, `now` là millis(). Trả về độ dài bản tin ack đã ghi vào `ack`, 0 nếu không cần trả lời.
+inline size_t handleMessage(Flight& f, const char* topicTail, const uint8_t* data, size_t len, uint32_t now,
                             char* ack, size_t cap) {
   JsonDocument doc;
   const char* error = nullptr;
   if (deserializeJson(doc, data, len)) return 0;
 
-  if (!strcmp(topicTail, "command")) {
-    const char* type = doc["type"] | "";
+  // Lệnh kẹt trong mạng rồi mới tới thì bỏ, trừ dừng khẩn cấp: thà dừng muộn còn hơn không dừng
+  const char* type = doc["type"] | "";
+  if (doc["at"].is<uint32_t>() && tooLate(doc["at"].as<uint32_t>(), now) && strcmp(type, "ESTOP")) {
+    error = "Lệnh tới quá muộn nên UAV bỏ qua, hãy gửi lại";
+  } else if (!strcmp(topicTail, "command")) {
     if (!strcmp(type, "MANUAL")) {
       JsonObject p = doc["params"];
       error = f.manualMove(p["forward"] | 0.0f, p["right"] | 0.0f, p["up"] | 0.0f, p["yaw"] | 0.0f);
@@ -38,7 +48,7 @@ inline size_t handleMessage(Flight& f, const char* topicTail, const uint8_t* dat
   return serializeJson(out, ack, cap);
 }
 
-inline size_t writeTelemetry(const Flight& f, float baroAlt, char* buf, size_t cap) {
+inline size_t writeTelemetry(const Flight& f, float baroAlt, uint32_t now, char* buf, size_t cap) {
   JsonDocument d;
   LatLon p = f.pos();
   d["state"] = stateName(f.state);
@@ -57,11 +67,13 @@ inline size_t writeTelemetry(const Flight& f, float baroAlt, char* buf, size_t c
   d["motion"] = f.in.motion;
   d["wp"] = f.wp;
   d["wpCount"] = f.wpCount;
+  d["ms"] = now;                 // máy chủ dựa vào đây để ghi giờ gửi vào lệnh
   return serializeJson(d, buf, cap);
 }
 
 inline size_t writeEvent(const Event& e, char* buf, size_t cap) {
   JsonDocument d;
+  d["id"] = e.id;
   d["kind"] = e.kind;
   d["level"] = e.level;
   d["message"] = e.message;

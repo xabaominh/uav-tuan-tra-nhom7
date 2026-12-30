@@ -50,4 +50,4 @@ flutter build windows --release  # build/windows/x64/runner/Release (nộp cả 
 | lib/man_hinh/camera.dart | Hình camera và khung quanh người |
 | lib/man_hinh/dien_thoai.dart | Giao diện app |
 | lib/man_hinh/may_tinh.dart | Đồ thị, lái tay, nhật ký CSV |
-| test/ung_dung_test.dart | 14 bài kiểm tra, chạy bằng `flutter test` |
+| test/ung_dung_test.dart | 22 bài kiểm tra, chạy bằng `flutter test` |

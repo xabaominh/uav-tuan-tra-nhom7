@@ -189,6 +189,45 @@ def test_intruder_keeps_patrolling():
     u = flying(); u.sense(motion=True)
     assert u.run(3) == "PATROL" and u.events == ["INTRUDER"]
 
+def test_late_command_is_refused():
+    """`at` là giờ gửi, tính theo đồng hồ của UAV (`ms` trong telemetry)."""
+    u = Uav(); u.run(12)
+    def gui(type, tre): return u.send({"topic": "command", "data": {"cmd_id": "1", "type": type, "at": u.t["ms"] - tre}})
+    assert "muộn" in gui("TAKEOFF", 11000).get("reason", ""), "lệnh cũ 11 giây vẫn làm UAV cất cánh"
+    assert "muộn" in gui("TAKEOFF", -60000)["reason"]         # gửi từ trước khi UAV khởi động lại
+    assert gui("TAKEOFF", 3000)["ok"]; u.run(5)
+    assert gui("ESTOP", 11000)["ok"]                          # dừng khẩn cấp thì không bao giờ bỏ qua
+
+def test_late_mission_is_refused():
+    u = Uav(); u.run(12)
+    d = {"cmd_id": "m", "alt": 10, "points": [{"lat": A[0], "lon": A[1]}], "at": u.t["ms"] - 11000}
+    assert "muộn" in u.send({"topic": "mission", "data": d}).get("reason", "") and u.t["wpCount"] == 0
+
+def test_manual_before_leaving_the_ground_stops_motors():
+    u = Uav(); u.cmd("TAKEOFF"); u.cmd("MANUAL")
+    u.until("IDLE", 15); assert u.true["z"] == 0
+
+def test_manual_at_touchdown_stops_motors():
+    u = flying(); u.cmd("LAND")
+    while u.true["z"] > 0.02: u.run(0.1)
+    if u.t["state"] == "LAND":
+        u.cmd("MANUAL"); u.until("IDLE", 15)
+
+def test_manual_pushing_forward_on_the_ground_stops_motors():
+    u = Uav(); u.cmd("TAKEOFF")
+    for _ in range(50):                                       # vẫn giữ phím tiến suốt 10 giây
+        u.cmd("MANUAL", forward=1); u.run(0.2)
+    assert u.t["state"] == "IDLE", u.t
+
+def test_manual_from_the_ground_can_climb():
+    u = Uav(); u.cmd("TAKEOFF"); u.cmd("MANUAL"); u.run(1)
+    for _ in range(20): u.cmd("MANUAL", up=1); u.run(0.2)
+    u.run(6); assert u.t["state"] == "MANUAL" and u.true["z"] > 2
+
+def test_manual_refuses_nan():
+    if not sys.argv[1].endswith(".py"): return                # ArduinoJson bỏ cả bản tin có NaN
+    u = flying(); assert not u.cmd("MANUAL", forward=float("nan"))["ok"]
+
 # ---------- Cảm biến và giữ thăng bằng ----------
 
 def test_hover_in_wind():

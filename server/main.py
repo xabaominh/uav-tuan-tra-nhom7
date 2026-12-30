@@ -4,21 +4,24 @@ Chạy:  uvicorn main:app --host 0.0.0.0 --port 8000
 Mô tả API: xem ../API-APP.md
 """
 import asyncio
+import hashlib
 import json
 import os
 import secrets
 import sqlite3
 import time
+from collections import deque
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Literal
 
 import paho.mqtt.client as mqtt
 from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, FiniteFloat
 
 from camera import camera, dong_ngam
 
@@ -28,7 +31,7 @@ HERE = Path(__file__).parent
 def load_env():
     path = HERE / ".env"
     if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
             if "=" in line and not line.lstrip().startswith("#"):
                 key, value = line.split("=", 1)
                 os.environ.setdefault(key.strip(), value.strip())
@@ -50,7 +53,6 @@ OFFLINE_AFTER = float(os.getenv("OFFLINE_AFTER", "10"))   # giây không có tel
 MANUAL_LOCK = 5         # giây giữ quyền lái sau lệnh lái tay cuối cùng
 OVERRIDE_LOCK = 3       # giây chặn lái tay sau khi phiên khác ra lệnh
 HEARTBEAT = 2           # giây giữa hai nhịp báo cho UAV biết máy chủ còn sống
-SAVE_TRIES = 30         # số lần ghi một cảnh báo khi cơ sở dữ liệu bận, cách nhau 1 giây
 RESUME_FLIGHT = 120     # giây: máy chủ mở lại hoặc UAV có sóng lại trong khoảng này thì nối tiếp chuyến bay đang dở
 INTRUDER_MERGE = 30     # giây: PIR và camera cùng thấy người thì chỉ là một cảnh báo
 COMMANDS = {"TAKEOFF", "START_PATROL", "RTL", "LAND", "ESTOP", "RESET", "MANUAL"}
@@ -63,6 +65,7 @@ db.executescript("""
 PRAGMA journal_mode = WAL;
 CREATE TABLE IF NOT EXISTS current_mission(id INTEGER PRIMARY KEY, data TEXT);
 CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, username TEXT, expires REAL);
+CREATE TABLE IF NOT EXISTS password_mark (id INTEGER PRIMARY KEY, salt BLOB, mark BLOB);
 CREATE TABLE IF NOT EXISTS missions (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, alt REAL NOT NULL, points TEXT NOT NULL, created REAL);
 CREATE TABLE IF NOT EXISTS flights (id INTEGER PRIMARY KEY, uav TEXT, started REAL, ended REAL);
@@ -107,6 +110,7 @@ def alert_json(row):
 class Live:
     state: dict = {}          # telemetry mới nhất
     last_seen = 0.0
+    uav_ms = None             # đồng hồ của UAV (ms từ lúc mở máy) trong telemetry mới nhất
     declared = False          # giá trị online gần nhất từ chủ đề status
     announced = False         # giá trị online đã báo cho các phần mềm
     flight_id = None
@@ -118,6 +122,10 @@ class Live:
     commander = None          # token vừa ra lệnh không phải lái tay
     commander_until = 0.0
     intruder = (None, 0.0)    # id và lần thấy gần nhất của cảnh báo có người
+
+    def __init__(self):
+        self.unsaved = {}                   # id -> cảnh báo chưa ghi được vì cơ sở dữ liệu bận
+        self.events = deque(maxlen=16)      # các cảnh báo UAV vừa gửi, để báo đã nhận và bỏ bản gửi lại
 
     def online(self):
         return self.declared and time.time() - self.last_seen < OFFLINE_AFTER
@@ -169,34 +177,55 @@ def store_telemetry(d):
                 d.get("battery"), d.get("distance"), d["state"]))
 
 
+def find_alert(alert_id):
+    if alert_id in live.unsaved:
+        return live.unsaved[alert_id]
+    found = rows("SELECT * FROM alerts WHERE id=?", alert_id)
+    return found[0] if found else None
+
+
+def store_alert(row):
+    """Giữ trong bộ nhớ tới khi ghi được, vì UAV gửi mỗi cảnh báo có một lần."""
+    live.unsaved[row["id"]] = row
+    flush_alerts()
+
+
+def flush_alerts():
+    with best_effort("cảnh báo, sẽ ghi lại sau"):
+        for alert_id, row in list(live.unsaved.items()):
+            db.execute(f"INSERT OR REPLACE INTO alerts({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                       tuple(row.values()))
+            del live.unsaved[alert_id]
+
+
 def save_alert(kind, level, lat, lon, message, source=None, snapshot=None):
-    return db.execute(
-        "INSERT INTO alerts(uav, ts, kind, level, lat, lon, message, source, snapshot)"
-        " VALUES (?,?,?,?,?,?,?,?,?)",
-        (UAV_ID, time.time(), kind, level, lat, lon, message, source, snapshot)).lastrowid
+    last = rows("SELECT COALESCE(MAX(id), 0) AS id FROM alerts")[0]["id"]
+    alert_id = max(last, *live.unsaved, 0) + 1
+    store_alert(dict(id=alert_id, uav=UAV_ID, ts=time.time(), kind=kind, level=level, lat=lat, lon=lon,
+                     message=message, acked=0, source=source, snapshot=snapshot))
+    return alert_id
 
 
-async def send_alert(alert_id):
-    await broadcast("alert", alert_json(rows("SELECT * FROM alerts WHERE id=?", alert_id)[0]))
-
-
-async def report_intruder(source, level, lat, lon, message, snapshot=None):
-    """PIR và camera thấy cùng một người thì gộp vào một cảnh báo, giữ ảnh đầu tiên."""
+def report_intruder(source, level, lat, lon, message, snapshot=None):
+    """PIR và camera thấy cùng một người thì gộp vào một cảnh báo, giữ ảnh đầu tiên.
+    Trả về id nếu có gì mới để báo."""
     now = time.time()
     alert_id, seen = live.intruder
     if alert_id is None or now - seen > INTRUDER_MERGE:
-        # Ghi nhớ id trước khi await để tin đến ngay sau đó còn gộp vào được
         alert_id = save_alert("INTRUDER", level, lat, lon, message, source, snapshot)
         live.intruder = (alert_id, now)
-        await send_alert(alert_id)
-    else:
-        live.intruder = (alert_id, now)
-        old = rows("SELECT source, snapshot FROM alerts WHERE id=?", alert_id)[0]
-        both = old["source"] if source in old["source"] else "pir+camera"
-        if both != old["source"] or (snapshot and not old["snapshot"]):
-            db.execute("UPDATE alerts SET source=?, snapshot=COALESCE(snapshot, ?) WHERE id=?",
-                       (both, snapshot, alert_id))
-            await send_alert(alert_id)
+        return alert_id
+    live.intruder = (alert_id, now)
+    old = find_alert(alert_id)
+    both = old["source"] if source in old["source"] else "pir+camera"
+    if both != old["source"] or (snapshot and not old["snapshot"]):
+        store_alert({**old, "source": both, "snapshot": old["snapshot"] or snapshot})
+        return alert_id
+
+
+async def send_alert(alert_id):
+    if alert_id:
+        await broadcast("alert", alert_json(find_alert(alert_id)))
 
 
 async def on_camera_person(jpeg):
@@ -207,15 +236,15 @@ async def on_camera_person(jpeg):
     alert_id, seen = live.intruder
     name = None
     fresh = alert_id is None or time.time() - seen > INTRUDER_MERGE
-    if fresh or not rows("SELECT 1 FROM alerts WHERE id=? AND snapshot IS NOT NULL", alert_id):
+    if fresh or not find_alert(alert_id)["snapshot"]:
         name = f"{int(time.time())}-{secrets.token_hex(4)}.jpg"
         try:
             (SNAP_DIR / name).write_bytes(jpeg)
         except OSError as e:          # không có ảnh thì vẫn phải báo có người
             print(f"Không lưu được ảnh cảnh báo: {e!r}")
             name = None
-    await report_intruder("camera", "critical", s["lat"], s["lon"],
-                          "Camera phát hiện người trong khu vực tuần tra", name)
+    await send_alert(report_intruder("camera", "critical", s["lat"], s["lon"],
+                                     "Camera phát hiện người trong khu vực tuần tra", name))
 
 
 async def on_uav_message(tail, d):
@@ -223,6 +252,7 @@ async def on_uav_message(tail, d):
     if tail == "telemetry":
         d = {**d, "ts": now, "lat": float(d["lat"]), "lon": float(d["lon"]),
              "alt": float(d["alt"]), "state": str(d["state"])}
+        live.uav_ms = int(d.pop("ms")) if "ms" in d else None
         live.state, live.last_seen, live.declared = d, now, True
         with best_effort("dữ liệu bay"):
             store_telemetry(d)
@@ -234,10 +264,15 @@ async def on_uav_message(tail, d):
         await broadcast("telemetry", d)
     elif tail == "event":
         alert = (str(d["level"]), float(d["lat"]), float(d["lon"]), str(d["message"]))
-        if d["kind"] == "INTRUDER":
-            await report_intruder("pir", *alert)
-        else:
-            await send_alert(save_alert(str(d["kind"]), *alert))
+        again = "id" in d and d in live.events       # UAV gửi lại vì chưa nghe báo nhận
+        alert_id = None
+        if not again:
+            alert_id = report_intruder("pir", *alert) if d["kind"] == "INTRUDER" else save_alert(str(d["kind"]), *alert)
+            if "id" in d:
+                live.events.append(d)
+        if "id" in d:
+            send_heartbeat()
+        await send_alert(alert_id)
     elif tail == "status":
         live.declared = bool(d["online"])
         await announce_status()
@@ -250,18 +285,17 @@ async def on_uav_message(tail, d):
             live.mission = mission
             with best_effort("lộ trình đang giao"):
                 db.execute("INSERT OR REPLACE INTO current_mission VALUES (1, ?)", (json.dumps(mission),))
+            await broadcast("mission", mission)
         await broadcast("ack", {"cmd_id": d["cmd_id"], "ok": ok, "reason": reason})
 
 
 async def handle_raw(topic, payload):
-    for _ in range(SAVE_TRIES):
-        try:
-            return await on_uav_message(topic.rsplit("/", 1)[-1], json.loads(payload))
-        except (ValueError, KeyError, TypeError, AttributeError) as e:
-            return print(f"Bỏ qua bản tin sai định dạng ở {topic}: {e!r}")
-        except sqlite3.Error as e:      # chỉ cảnh báo mới dừng ở đây. UAV gửi có một lần nên phải ghi lại
-            print(f"Chưa ghi được cảnh báo: {e!r}")
-        await asyncio.sleep(1)
+    try:
+        await on_uav_message(topic.rsplit("/", 1)[-1], json.loads(payload))
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        print(f"Bỏ qua bản tin sai định dạng ở {topic}: {e!r}")
+    except sqlite3.Error as e:
+        print(f"Không đọc được cơ sở dữ liệu nên bỏ qua bản tin ở {topic}: {e!r}")
 
 
 # ---------- MQTT ----------
@@ -297,23 +331,44 @@ def send_to_uav(tail, body, username):
         with best_effort("nhật ký lệnh"):
             db.execute("INSERT INTO commands(id, uav, ts, username, type) VALUES (?,?,?,?,?)",
                        (cmd_id, UAV_ID, time.time(), username, body.get("type", "MISSION")))
+    # Mạng nghẽn có thể giữ lệnh lại rồi mới chuyển đi. UAV không biết giờ thật, nên ghi giờ gửi theo đồng hồ
+    # của chính nó để nó bỏ lệnh tới quá muộn
+    if live.uav_ms is not None:
+        body = {**body, "at": live.uav_ms + round((time.time() - live.last_seen) * 1000)}
     qos = 0 if body.get("type") == "MANUAL" else 1
     client.publish(f"uav/{UAV_ID}/{tail}", json.dumps({"cmd_id": cmd_id, **body}), qos=qos)
     return cmd_id
 
 
-async def beat():
-    """Báo cho UAV biết máy chủ còn sống, và xem UAV còn liên lạc không."""
+def send_heartbeat():
+    """Báo cho UAV biết máy chủ còn sống, kèm id các cảnh báo đã nhận để nó thôi gửi lại."""
     if client.is_connected():
-        client.publish(f"uav/{UAV_ID}/heartbeat", "1")
+        client.publish(f"uav/{UAV_ID}/heartbeat", json.dumps([e["id"] for e in live.events]))
+
+
+async def beat():
+    """Gửi nhịp, ghi nốt cảnh báo còn đợi, và xem UAV còn liên lạc không."""
+    send_heartbeat()
+    flush_alerts()
     if live.flight_id:
         with best_effort("lúc kết thúc chuyến bay"):
             close_lost_flight(time.time())
     await announce_status()
 
 
+def end_sessions_of_old_password():
+    """Đổi ADMIN_PASS rồi mở lại máy chủ thì phiên đăng nhập bằng mật khẩu cũ phải hết hiệu lực."""
+    found = rows("SELECT salt, mark FROM password_mark")
+    salt = found[0]["salt"] if found else secrets.token_bytes(16)
+    mark = hashlib.scrypt(ADMIN_PASS.encode(), salt=salt, n=2**14, r=8, p=1)
+    if not found or found[0]["mark"] != mark:
+        db.execute("DELETE FROM sessions")
+        db.execute("INSERT OR REPLACE INTO password_mark VALUES (1, ?, ?)", (salt, mark))
+
+
 @asynccontextmanager
 async def lifespan(_app):
+    end_sessions_of_old_password()
     # Chuyến bay còn dở từ lần chạy trước: mới đây thì nối tiếp, cũ thì đóng lại
     recent = rows("SELECT f.id FROM flights f JOIN telemetry t ON t.flight_id=f.id WHERE f.ended IS NULL"
                   " GROUP BY f.id HAVING MAX(t.ts)>? ORDER BY f.id DESC LIMIT 1", time.time() - RESUME_FLIGHT)
@@ -339,6 +394,13 @@ async def lifespan(_app):
 app = FastAPI(title="UAV tuần tra thông minh", lifespan=lifespan)
 # Dùng token trong header, không dùng cookie, nên cho phép mọi nguồn gọi API
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_data(_request, e):
+    # Không gửi lại giá trị sai như mặc định của FastAPI: NaN không viết được vào JSON nên thành lỗi 500
+    return JSONResponse({"detail": [{k: d[k] for k in ("type", "loc", "msg")} for d in e.errors()]}, 422)
+
 
 # ---------- Đăng nhập ----------
 
@@ -388,7 +450,7 @@ async def logout(s=Depends(session)):
 
 class Command(BaseModel):
     type: str
-    params: dict[str, float] = {}
+    params: dict[str, FiniteFloat] = {}      # NaN lọt xuống UAV thì thành tiến hết cỡ
 
 
 class MissionRef(BaseModel):
@@ -486,12 +548,17 @@ async def delete_mission(mission_id: int, _=Depends(session)):
 
 @app.get("/api/alerts")
 async def alerts(limit: int = 50, _=Depends(session)):
-    return [alert_json(a) for a in rows("SELECT * FROM alerts ORDER BY id DESC LIMIT ?", max(0, min(limit, 500)))]
+    limit = max(0, min(limit, 500))
+    saved = {a["id"]: a for a in rows("SELECT * FROM alerts ORDER BY id DESC LIMIT ?", limit)}
+    return [alert_json(a) for _, a in sorted({**saved, **live.unsaved}.items(), reverse=True)][:limit]
 
 
 @app.post("/api/alerts/{alert_id}/ack")
 async def ack_alert(alert_id: int, _=Depends(session)):
-    db.execute("UPDATE alerts SET acked=1 WHERE id=?", (alert_id,))
+    alert = find_alert(alert_id)
+    if alert:
+        store_alert({**alert, "acked": 1})
+        await broadcast("alert_acked", {"id": alert_id})
     return {"ok": True}
 
 

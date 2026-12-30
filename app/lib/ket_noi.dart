@@ -12,24 +12,35 @@ class LoiApi implements Exception {
   String toString() => noiDung;
 }
 
+/// Máy chủ không nhận phiên này nữa: hết hạn hoặc đã đổi mật khẩu.
+class HetPhien extends LoiApi {
+  HetPhien() : super('Phiên đăng nhập đã hết hạn');
+}
+
 /// Gọi REST và mở WebSocket tới máy chủ. App và desktop không nối thẳng tới UAV.
 class KetNoi {
-  final String diaChi; // ví dụ http://192.168.1.5:8000
+  final String diaChi; // ví dụ http://192.168.1.5:8000. Người dùng gõ thiếu http:// thì tự thêm
   final http.Client _http;
   String? _token;
 
   KetNoi(String diaChi, {http.Client? client})
-    : diaChi = diaChi.trim().replaceAll(RegExp(r'/+$'), ''),
+    : diaChi = _chuanHoa(diaChi),
       _http = client ?? http.Client();
 
+  static String _chuanHoa(String s) {
+    s = s.trim().replaceAll(RegExp(r'/+$'), '');
+    return s.contains('://') ? s : 'http://$s';
+  }
+
   Future<dynamic> _goi(String cach, String duong, [Object? than]) async {
-    final uri = Uri.parse('$diaChi$duong');
     final dau = {
       'Content-Type': 'application/json',
       if (_token != null) 'Authorization': 'Bearer $_token',
     };
     final http.Response r;
     try {
+      // Địa chỉ gõ sai thì báo lỗi ở đây.
+      final uri = Uri.parse('$diaChi$duong');
       r =
           await (cach == 'GET'
                   ? _http.get(uri, headers: dau)
@@ -39,11 +50,7 @@ class KetNoi {
       throw LoiApi('Không kết nối được máy chủ $diaChi');
     }
     if (r.statusCode == 401) {
-      throw LoiApi(
-        _token == null
-            ? 'Sai tài khoản hoặc mật khẩu'
-            : 'Phiên đăng nhập đã hết hạn',
-      );
+      throw _token == null ? LoiApi('Sai tài khoản hoặc mật khẩu') : HetPhien();
     }
     if (r.statusCode >= 400) {
       String? lyDo;

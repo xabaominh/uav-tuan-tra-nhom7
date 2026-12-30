@@ -15,7 +15,8 @@ bool get laMayTinh => switch (defaultTargetPlatform) {
 };
 
 class ManDangNhap extends StatefulWidget {
-  const ManDangNhap({super.key});
+  final String? loi; // lý do phải đăng nhập lại
+  const ManDangNhap({this.loi, super.key});
   @override
   State<ManDangNhap> createState() => _ManDangNhapState();
 }
@@ -28,7 +29,7 @@ class _ManDangNhapState extends State<ManDangNhap> {
   final _ten = TextEditingController();
   final _matKhau = TextEditingController();
   bool _dangGui = false;
-  String? _loi;
+  late String? _loi = widget.loi;
 
   @override
   void initState() {

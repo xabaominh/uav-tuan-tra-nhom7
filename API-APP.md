@@ -20,6 +20,8 @@ Tất cả là JSON. Trừ đăng nhập, mọi yêu cầu có header `Authoriza
 - `alert`: `{id, ts, kind, level, lat, lon, message, acked}`. `kind`: INTRUDER, OBSTACLE, LOW_BATTERY, CRASH, LINK_LOST, EMERGENCY, MISSION_DONE, GPS_LOST, AVOID_TIMEOUT, GEOFENCE. `level`: info, warning, critical.
 - `status`: `{online}`
 - `ack`: `{cmd_id, ok, reason}`
+- `mission`: `{id, name, points}`, lộ trình UAV vừa nhận, có thể do phần mềm khác giao.
+- `alert_acked`: `{id}`, cảnh báo vừa được đánh dấu đã xử lý, có thể ở phần mềm khác.
 
 `state`: IDLE, TAKEOFF, PATROL, AVOID, MANUAL, RTL, LAND, EMERGENCY.
 
@@ -33,7 +35,10 @@ Tất cả là JSON. Trừ đăng nhập, mọi yêu cầu có header `Authoriza
 - Lỗi trả về `{detail}`: 401 chưa đăng nhập, 404 không có, 409 UAV mất kết nối, 422 dữ liệu sai, 423 người khác đang lái (quyền lái giữ 5 giây sau lệnh MANUAL cuối).
 - Kết quả thật của lệnh và của việc giao lộ trình đến qua tin `ack`. Khi `ok` là false, hiện `reason`.
 - Lộ trình chỉ được nhận khi UAV ở IDLE, từ 1 đến 16 điểm, mỗi điểm cách nơi xuất phát tối đa 2 km.
-- MANUAL tự chuyển UAV sang lái tay. Sau 1 giây không có lệnh mới, UAV đứng yên.
+- MANUAL tự chuyển UAV sang lái tay. Sau 1 giây không có lệnh mới, UAV đứng yên. Ở dưới 0,5 m quá 3 giây mà không bay lên thì UAV hạ cánh hẳn và tắt động cơ.
+- Lệnh hay lộ trình bị kẹt trong mạng, tới UAV muộn hơn 10 giây thì UAV bỏ và trả `ok: false`. Riêng `ESTOP` luôn được làm.
+- Đổi `ADMIN_PASS` rồi mở lại máy chủ thì mọi phiên cũ hết hiệu lực, phải đăng nhập lại.
+- Phiên hết hạn thì `/ws` bị từ chối mà không rõ lý do. Khi không nối được, máy khách gọi `GET /api/uavs`: 401 là phải đăng nhập lại, còn lại thì cứ nối tiếp.
 - Máy khách nhận tin quá chậm thì máy chủ đóng `/ws` (mã 1013). Mỗi lần nối lại, máy khách phải tải lại trạng thái và cảnh báo vì có thể đã bỏ lỡ tin.
 - LOW_BATTERY là `warning` khi pin dưới 20%, `critical` khi dưới 10%.
 

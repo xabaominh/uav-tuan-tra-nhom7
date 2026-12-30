@@ -19,6 +19,7 @@ const int PIN_BUZZER = 23, PIN_LED_RED = 16, PIN_LED_GREEN = 17, PIN_ESTOP = 4, 
 const uint32_t CONTROL_MS = 20, PERIPHERAL_MS = 100, TELEMETRY_MS = 1000, OLED_MS = 500, RETRY_MS = 3000;
 const int PWM_HZ = 50, PWM_BITS = 14;
 const uint32_t HEARTBEAT_MS = 5000;   // máy chủ gửi nhịp mỗi 2 giây, im lâu hơn mức này thì coi là mất kết nối
+const uint32_t EVENT_RETRY_MS = 5000; // máy chủ vẫn gửi nhịp mà chưa báo nhận cảnh báo thì gửi lại
 
 #if MQTT_TLS
 WiFiClientSecure net;
@@ -36,6 +37,7 @@ Inputs slow;                     // số đo của tác vụ ngoại vi
 SemaphoreHandle_t lock;          // bảo vệ `uav` và `slow`
 volatile bool mqttUp = false;    // còn nối với broker
 volatile uint32_t lastBeat = 0;  // 0: chưa nghe thấy máy chủ lần nào
+uint32_t eventSentAt = 0;        // lần gửi cảnh báo gần nhất
 
 // Nối được broker và máy chủ còn sống. Mỗi tác vụ tự tính khi cần, vì loop() có thể kẹt nhiều giây lúc mạng chết
 bool linkUp() {
@@ -155,12 +157,18 @@ void peripheralTask(void*) {
 
 void onMessage(char* name, byte* data, unsigned int len) {
   const char* tail = strrchr(name, '/') + 1;
-  if (!strcmp(tail, "heartbeat")) { lastBeat = millis(); return; }
+  if (!strcmp(tail, "heartbeat")) {
+    lastBeat = millis();
+    Guard g;
+    handleHeartbeat(flight, data, len);
+    if (millis() - eventSentAt > EVENT_RETRY_MS) flight.resendEvents();
+    return;
+  }
   static char ack[256];
   size_t n;
   {
     Guard g;
-    n = handleMessage(flight, tail, data, len, ack, sizeof ack);
+    n = handleMessage(flight, tail, data, len, millis(), ack, sizeof ack);
   }
   if (n) mqtt.publish(topic("ack").c_str(), ack);
 }
@@ -182,6 +190,8 @@ void connectMqtt() {
   mqtt.subscribe(topic("mission").c_str(), 1);
   mqtt.subscribe(topic("heartbeat").c_str());
   Serial.println("MQTT da ket noi");
+  Guard g;
+  flight.resendEvents();         // cảnh báo gửi vào kết nối cũ có thể đã mất, máy chủ tự bỏ bản trùng
 }
 
 void publishAll() {
@@ -191,16 +201,17 @@ void publishAll() {
   for (;;) {
     {
       Guard g;
-      if (!flight.popEvent(e)) break;
+      if (!flight.nextEvent(e)) break;
     }
     writeEvent(e, buf, sizeof buf);
     mqtt.publish(topic("event").c_str(), buf);
+    eventSentAt = millis();
   }
   if (millis() - last < TELEMETRY_MS) return;
   last = millis();
   {
     Guard g;
-    writeTelemetry(flight, uav.nav.baroAlt, buf, sizeof buf);
+    writeTelemetry(flight, uav.nav.baroAlt, millis(), buf, sizeof buf);
     LatLon p = flight.pos();
     Serial.printf("%-9s GPS %s %d ve tinh %.6f, %.6f | cao %.1f m | nghieng %.1f/%.1f do | ga %d %d %d %d us\n",
                   stateName(flight.state), flight.in.gps ? "OK " : "MAT", flight.in.sats, p.lat, p.lon, flight.alt,
@@ -237,6 +248,7 @@ void setup() {
   esp_timer_start_periodic(timer, 500);
 
   WiFi.begin(WIFI_SSID, WIFI_PASS, 6);
+  flight.eventId = esp_random();   // để cảnh báo sau khi khởi động lại không trùng id với lần trước
 #if MQTT_TLS
   net.setCACert(ROOT_CA);
 #endif

@@ -12,7 +12,15 @@ Color mauMucDo(String m) => switch (m) {
   _ => const Color(0xFF1F4E79),
 };
 
-/// Hiện phản hồi lệnh và cảnh báo mới ở cuối màn hình.
+/// Màn hình cũ bị hủy sẽ tự đóng luồng dữ liệu và camera.
+void veDangNhap(BuildContext context, [String? loi]) =>
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute<void>(builder: (_) => ManDangNhap(loi: loi)),
+      (_) => false,
+    );
+
+/// Hiện phản hồi lệnh và cảnh báo mới ở cuối màn hình, hết phiên thì về màn đăng nhập.
 mixin NgheThongBao<T extends StatefulWidget> on State<T> {
   DieuKhien get dk;
   final List<StreamSubscription<Object>> _nghe = [];
@@ -26,6 +34,18 @@ mixin NgheThongBao<T extends StatefulWidget> on State<T> {
         (c) => _hien('${c.tieuDe}. ${c.noiDung}', mauMucDo(c.mucDo)),
       ),
     );
+    dk.addListener(_xemPhien);
+  }
+
+  void _xemPhien() {
+    if (!dk.hetPhien || !mounted) return;
+    dk.removeListener(_xemPhien);
+    if (dk.banGhi.isEmpty) {
+      veDangNhap(context, 'Phiên đăng nhập đã hết hạn');
+    } else {
+      // Thoát thì mất bản ghi bay, nên để người dùng xuất trước.
+      _hien('Phiên đăng nhập đã hết hạn. Hãy xuất CSV rồi bấm Đăng xuất.');
+    }
   }
 
   void _hien(String s, [Color? mau]) {
@@ -40,6 +60,7 @@ mixin NgheThongBao<T extends StatefulWidget> on State<T> {
     for (final n in _nghe) {
       n.cancel();
     }
+    dk.removeListener(_xemPhien);
     super.dispose();
   }
 }
@@ -50,7 +71,9 @@ class NhanKetNoi extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (chu, mau) = !dk.noiMayChu
+    final (chu, mau) = dk.hetPhien
+        ? ('Phiên đã hết hạn', const Color(0xFFB3261E))
+        : !dk.noiMayChu
         ? ('Mất kết nối máy chủ', const Color(0xFFB3261E))
         : !dk.uavTrucTuyen
         ? ('UAV ngoại tuyến', const Color(0xFFB26A00))
@@ -84,12 +107,7 @@ class _NutDangXuatState extends State<NutDangXuat> {
     await widget.truocKhiThoat?.call();
     await widget.dk.ketNoi.dangXuat();
     if (!mounted) return;
-    // Màn hình cũ bị hủy sẽ tự đóng luồng dữ liệu và camera.
-    Navigator.pushAndRemoveUntil(
-      context,
-      MaterialPageRoute<void>(builder: (_) => const ManDangNhap()),
-      (_) => false,
-    );
+    veDangNhap(context);
   }
 
   @override
