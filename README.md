@@ -26,6 +26,13 @@ Kịch bản demo:
 
 `CHAY-WOKWI.bat` chạy máy chủ và website với UAV trên Wokwi (mục 1). Đừng chạy cả hai cùng lúc.
 
+### Phần mềm Windows và app Android
+
+GitHub Actions dựng cả hai mỗi khi mã thay đổi, rồi chạy thử trên Windows Server 2025 và máy ảo Android 14. Phải chạy `CHAY-DEMO.bat` trước, rồi đăng nhập bằng cùng tài khoản với website.
+
+- **Windows**: giải nén `UAV-desktop-windows.zip`, mở `UAV-desktop\uav_dieu_khien.exe`. Không cần cài gì thêm. Nếu Windows cảnh báo phần mềm lạ thì bấm **More info**, **Run anyway**, vì bản này chưa ký số.
+- **Android**: chép `UAV-tuan-tra.apk` vào điện thoại, mở tệp và cho phép cài từ nguồn này. Điện thoại phải cùng WiFi với máy chủ. Ở ô địa chỉ, nhập dòng "Điện thoại cùng WiFi" trong cửa sổ đen. Nếu không kết nối được thì cho phép Python qua tường lửa Windows. Muốn cài bản mới hơn thì gỡ bản cũ trước.
+
 ### Xem UAV bay trong Webots (không bắt buộc)
 
 Cài Webots, chạy `CHAY-DEMO.bat` và đợi website hiện lên, rồi bấm đúp **`CHAY-WEBOTS.bat`**. Chi tiết ở `webots/README.md`.
