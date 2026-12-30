@@ -1,0 +1,7 @@
+* text=auto
+*.bat text eol=crlf
+gradlew text eol=lf
+*.onnx binary
+*.glb binary
+web/dist/** -text linguist-generated
+webots/protos/** linguist-vendored

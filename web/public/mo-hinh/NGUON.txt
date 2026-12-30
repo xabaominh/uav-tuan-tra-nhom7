@@ -1,0 +1,3 @@
+nguoi.glb: "Cesium Man", (c) 2017 Cesium, giấy phép CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+Lấy từ https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CesiumMan
+Thay đổi: khi hiển thị, website bỏ ảnh bề mặt gốc và tô lại màu quần áo, da, tóc.

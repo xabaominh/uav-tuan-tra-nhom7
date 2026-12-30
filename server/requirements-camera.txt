@@ -1,0 +1,4 @@
+# Nhận diện người trong ảnh camera. Thiếu các gói này máy chủ vẫn chạy, chỉ không có nhận diện.
+numpy
+onnxruntime
+pillow

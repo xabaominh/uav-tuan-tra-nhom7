@@ -1,0 +1,80 @@
+# Dựng app Android và phần mềm Windows, rồi chạy thử cả hai với hệ thống thật.
+name: Dựng app và desktop
+on:
+  workflow_dispatch:
+  push:
+    paths: ["app/**", "server/**", "mo_phong/**", "web/dist/**", "chay.py", "CHAY-DEMO.bat", "tests/**", ".github/workflows/dung-app.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: dung-app-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  FLUTTER: "3.50.4"
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Kiểm thử logic bay
+        run: python tests/test_firmware.py mo_phong/sim.py
+      - name: Cài Flutter
+        run: |
+          git clone -q -b "$FLUTTER" --depth 1 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+      - name: Kiểm thử và dựng APK
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter test
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/UAV-tuan-tra.apk"
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: "${{ runner.temp }}/UAV-tuan-tra.apk" }
+      - name: Chạy thử trên máy ảo Android
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          bash tests/ci/thu_android.sh "$RUNNER_TEMP/UAV-tuan-tra.apk"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: anh-android, path: anh-ci }
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Cài Flutter
+        shell: bash
+        run: |
+          git clone -q -b "$FLUTTER" --depth 1 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP\\flutter\\bin" >> "$GITHUB_PATH"
+      - name: Dựng bản Windows
+        shell: pwsh
+        run: |
+          cd app
+          flutter pub get
+          flutter build windows --release
+          if ($LASTEXITCODE) { exit 1 }
+          # Kèm thư viện Visual C++ để máy chưa cài vẫn chạy được
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Select-Object -Last 1
+          Copy-Item "$crt\msvcp140*.dll", "$crt\vcruntime140*.dll" build\windows\x64\runner\Release
+          Rename-Item build\windows\x64\runner\Release UAV-desktop
+          Get-ChildItem build\windows\x64\runner\UAV-desktop
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: app/build/windows/x64/runner/UAV-desktop }
+      - name: Bấm đúp CHAY-DEMO.bat và chạy thử desktop
+        shell: pwsh
+        run: tests/ci/thu_windows.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: anh-windows, path: anh-ci }
