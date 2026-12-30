@@ -1,6 +1,8 @@
 package vn.nhom7.uav.live;
 
 import java.time.Clock;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import org.springframework.stereotype.Component;
@@ -27,6 +29,7 @@ public class LiveState {
     boolean declared;       // giá trị online gần nhất từ chủ đề status
     boolean announced;      // giá trị online đã báo cho các phần mềm
     JsonNode mission;       // lộ trình UAV đã nhận gần nhất, để website mở lại vẫn vẽ được
+    final Deque<JsonNode> events = new ArrayDeque<>();  // các cảnh báo có id mà UAV vừa gửi, để báo đã nhận và bỏ bản gửi lại
 
     public LiveState(Settings settings, Clock clock) {
         offlineAfter = settings.offlineAfter();

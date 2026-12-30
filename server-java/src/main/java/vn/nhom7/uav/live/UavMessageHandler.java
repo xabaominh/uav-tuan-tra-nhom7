@@ -17,12 +17,14 @@ public class UavMessageHandler implements Beat {
     private static final Logger log = LoggerFactory.getLogger(UavMessageHandler.class);
 
     private final LiveState live;
+    private final CommandService commands;
     private final Broadcaster broadcaster;
     private final JsonMapper json;
     private final Clock clock;
 
-    public UavMessageHandler(LiveState live, Broadcaster broadcaster, JsonMapper json, Clock clock) {
+    public UavMessageHandler(LiveState live, CommandService commands, Broadcaster broadcaster, JsonMapper json, Clock clock) {
         this.live = live;
+        this.commands = commands;
         this.broadcaster = broadcaster;
         this.json = json;
         this.clock = clock;
@@ -36,6 +38,7 @@ public class UavMessageHandler implements Beat {
                 switch (topic.substring(topic.lastIndexOf('/') + 1)) {
                     case "telemetry" -> onTelemetry((ObjectNode) message);
                     case "status" -> onStatus(message);
+                    case "ack" -> commands.onAck(message);
                     default -> { }
                 }
             });
@@ -53,6 +56,7 @@ public class UavMessageHandler implements Beat {
         live.state = d;
         live.lastSeen = now;
         live.declared = true;
+        commands.forgetLostMission(d);
         announceStatus();
         broadcaster.broadcast("telemetry", d);
     }
