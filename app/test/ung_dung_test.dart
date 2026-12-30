@@ -12,6 +12,8 @@ import 'package:uav_dieu_khien/ket_noi.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uav_dieu_khien/man_hinh/dang_nhap.dart';
 import 'package:uav_dieu_khien/man_hinh/dien_thoai.dart';
+import 'package:uav_dieu_khien/man_hinh/giao_dien.dart';
+import 'package:uav_dieu_khien/mo_hinh.dart';
 import 'package:uav_dieu_khien/man_hinh/may_tinh.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -80,6 +82,106 @@ http.Response duLieuDau(http.Request r) => http.Response(
 
 void main() {
   setUp(lenhDaGui.clear);
+
+  void coManHinh(WidgetTester t, double rong, double cao) {
+    t.view.physicalSize = Size(rong, cao);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+  }
+
+  bool bamDuoc(WidgetTester t, String chu) => t
+      .widget<ButtonStyleButton>(
+        find.ancestor(
+          of: find.text(chu),
+          matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+        ),
+      )
+      .enabled;
+
+  testWidgets('chỉ cho bấm lệnh hợp với trạng thái bay', (t) async {
+    final dk = dkSanSang();
+    await t.pumpWidget(MaterialApp(theme: chuDe(), home: ManDienThoai(dk)));
+    expect(bamDuoc(t, 'Cất cánh'), isFalse);
+    expect(bamDuoc(t, 'Quay về'), isTrue);
+    dk.xuLyTin(bay('IDLE'));
+    await t.pumpAndSettle();
+    expect(bamDuoc(t, 'Cất cánh'), isTrue);
+    for (final l in ['Tuần tra', 'Quay về', 'Hạ cánh']) {
+      expect(bamDuoc(t, l), isFalse);
+    }
+    dk.xuLyTin(bay('EMERGENCY'));
+    await t.pumpAndSettle();
+    expect(bamDuoc(t, 'Cất cánh'), isFalse);
+    expect(bamDuoc(t, 'Xác nhận an toàn'), isTrue);
+    expect(find.text('Giữ để dừng khẩn cấp'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('có số điểm lộ trình thì nói đang bay tới điểm nào', (t) async {
+    final dk = dkSanSang();
+    await t.pumpWidget(MaterialApp(home: ManDienThoai(dk)));
+    expect(find.text('Đang bay theo lộ trình.'), findsOneWidget);
+    final j = jsonDecode(bay('PATROL')) as Map<String, dynamic>;
+    (j['data'] as Map)['wp'] = 2;
+    (j['data'] as Map)['wpCount'] = 8;
+    dk.xuLyTin(jsonEncode(j));
+    await t.pumpAndSettle();
+    expect(find.text('Đang bay tới điểm 3 trong 8 điểm.'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  // Bản thử trên máy ảo Pixel 6 chạm vào ô này theo tọa độ, xem tests/ci/thu_android.sh.
+  testWidgets('đăng nhập: ô Tài khoản nằm đúng chỗ kịch bản máy ảo chạm', (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    t.view.physicalSize = const Size(1080, 2400);
+    t.view.devicePixelRatio = 2.625;
+    t.view.padding = const FakeViewPadding(top: 128, bottom: 63);
+    addTearDown(t.view.reset);
+    await t.pumpWidget(MaterialApp(theme: chuDe(), home: const ManDangNhap()));
+    await t.pumpAndSettle();
+    final o = t.getRect(find.widgetWithText(TextField, 'Tài khoản'));
+    expect(o.deflate(12).contains(const Offset(540, 1220) / 2.625), isTrue);
+  });
+
+  for (final (ten, rong, cao, man)
+      in <(String, double, double, Widget Function(DieuKhien))>[
+        ('điện thoại nhỏ', 320, 568, ManDienThoai.new),
+        ('điện thoại cầm ngang', 800, 360, ManDienThoai.new),
+        ('desktop cửa sổ hẹp', 900, 600, ManMayTinh.new),
+        ('desktop màn hình lớn', 1920, 1080, ManMayTinh.new),
+      ]) {
+    testWidgets('$ten: không tràn, nút dừng khẩn cấp luôn trong màn hình', (
+      t,
+    ) async {
+      coManHinh(t, rong, cao);
+      final dk = dkSanSang();
+      await t.pumpWidget(MaterialApp(theme: chuDe(), home: man(dk)));
+      dk.xuLyTin(
+        tin('alert', {
+          'id': 1,
+          'ts': 1798451406,
+          'kind': 'INTRUDER',
+          'level': 'critical',
+          'message': 'Phát hiện người trong khu vực tuần tra',
+        }),
+      );
+      await t.pump(const Duration(seconds: 1));
+      expect(t.takeException(), isNull);
+      final nut = t.getRect(
+        find.textContaining(RegExp('[Dd]ừng khẩn cấp')).hitTestable(),
+      );
+      expect(nut.bottom, lessThan(cao));
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  test('cảnh báo cũ hơn hôm nay thì hiện kèm ngày', () {
+    final luc = DateTime(2026, 12, 31, 9);
+    expect(gioHoacNgay(DateTime(2026, 12, 31, 8, 5, 3), luc), '08:05:03');
+    expect(gioHoacNgay(DateTime(2026, 12, 30, 23, 5), luc), '30/12 23:05');
+  });
 
   test('WebSocket bị từ chối vì phiên hết hạn thì thôi nối lại', () async {
     var hetHan = false;

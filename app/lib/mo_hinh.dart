@@ -6,7 +6,7 @@ DateTime _gio(dynamic v) =>
     DateTime.fromMillisecondsSinceEpoch((_so(v) * 1000).round());
 
 const tenTrangThai = {
-  'IDLE': 'Chờ',
+  'IDLE': 'Đang chờ',
   'TAKEOFF': 'Cất cánh',
   'PATROL': 'Tuần tra',
   'AVOID': 'Tránh vật cản',
@@ -35,6 +35,9 @@ class DuLieuBay {
   final double lat, lon, doCao, roll, pitch, huong, tocDo, pin, khoangCach;
   final String trangThai;
 
+  /// Số điểm lộ trình đã qua và tổng số điểm. Máy chủ không gửi thì để null.
+  final int? diemDaQua, soDiem;
+
   const DuLieuBay({
     required this.thoiGian,
     required this.lat,
@@ -47,6 +50,8 @@ class DuLieuBay {
     required this.pin,
     required this.khoangCach,
     required this.trangThai,
+    this.diemDaQua,
+    this.soDiem,
   });
 
   factory DuLieuBay.fromJson(Map<String, dynamic> j) => DuLieuBay(
@@ -61,6 +66,8 @@ class DuLieuBay {
     pin: _so(j['battery']),
     khoangCach: _so(j['distance']),
     trangThai: '${j['state'] ?? 'IDLE'}',
+    diemDaQua: (j['wp'] as num?)?.toInt(),
+    soDiem: (j['wpCount'] as num?)?.toInt(),
   );
 
   String get tenHienThi => tenTrangThai[trangThai] ?? trangThai;
@@ -130,6 +137,14 @@ String haiSo(int n) => n.toString().padLeft(2, '0');
 
 String gioPhutGiay(DateTime t) =>
     '${haiSo(t.hour)}:${haiSo(t.minute)}:${haiSo(t.second)}';
+
+/// Hôm nay thì chỉ cần giờ, ngày khác thì kèm ngày.
+String gioHoacNgay(DateTime t, [DateTime? luc]) {
+  final n = luc ?? DateTime.now();
+  return t.year == n.year && t.month == n.month && t.day == n.day
+      ? gioPhutGiay(t)
+      : '${haiSo(t.day)}/${haiSo(t.month)} ${haiSo(t.hour)}:${haiSo(t.minute)}';
+}
 
 /// Đổi dữ liệu bay đã ghi thành CSV, mở được bằng Excel.
 String taoCsv(List<DuLieuBay> ds) {

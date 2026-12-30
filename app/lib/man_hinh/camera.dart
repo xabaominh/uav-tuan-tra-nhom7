@@ -6,6 +6,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../dieu_khien.dart';
 import '../mo_hinh.dart';
+import 'giao_dien.dart';
 
 const _tenNguon = {
   '3d': 'Camera mô phỏng',
@@ -18,7 +19,10 @@ const _tenNguon = {
 /// Chỉ nhận ảnh khi khung này đang hiện trên màn hình, để đỡ tốn mạng.
 class KhungCamera extends StatefulWidget {
   final DieuKhien dk;
-  const KhungCamera(this.dk, {super.key});
+
+  /// Tỉ lệ khung lúc chưa có hình. Điện thoại dùng khung thấp hơn để đỡ tốn chỗ.
+  final double tyLeTrong;
+  const KhungCamera(this.dk, {this.tyLeTrong = 4 / 3, super.key});
   @override
   State<KhungCamera> createState() => _KhungCameraState();
 }
@@ -72,44 +76,94 @@ class _KhungCameraState extends State<KhungCamera> {
   }
 
   @override
-  Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(12),
-    child: AspectRatio(
-      aspectRatio: 4 / 3,
+  Widget build(BuildContext context) {
+    final soNguoi = widget.dk.khungNguoi.length;
+    return AspectRatio(
+      aspectRatio: _anh == null ? widget.tyLeTrong : 4 / 3,
       child: ColoredBox(
-        color: const Color(0xFF1D2623),
+        color: Mau.khungHinh,
         child: _anh == null
-            ? const Center(
-                child: Text(
-                  'Chưa có hình camera.\nHãy mở website trên máy tính.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.white),
-                ),
-              )
+            ? const _ChuaCoHinh()
             : Stack(
                 fit: StackFit.expand,
                 children: [
                   Image.memory(_anh!, gaplessPlayback: true, fit: BoxFit.fill),
                   CustomPaint(painter: _VeKhung(widget.dk.khungNguoi)),
                   Positioned(
-                    left: 8,
-                    bottom: 8,
-                    child: ColoredBox(
-                      color: Colors.black54,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
-                        ),
-                        child: Text(
-                          _tenNguon[widget.dk.nguonCamera] ?? 'Camera',
-                          style: const TextStyle(color: Colors.white),
-                        ),
-                      ),
+                    left: 12,
+                    bottom: 12,
+                    child: _Nhan(
+                      _tenNguon[widget.dk.nguonCamera] ?? 'Camera',
+                      const Color(0xB312303F),
                     ),
                   ),
+                  if (soNguoi > 0)
+                    Positioned(
+                      right: 12,
+                      bottom: 12,
+                      child: _Nhan('Thấy $soNguoi người', Mau.nguyCap),
+                    ),
                 ],
               ),
+      ),
+    );
+  }
+}
+
+class _ChuaCoHinh extends StatelessWidget {
+  const _ChuaCoHinh();
+
+  @override
+  Widget build(BuildContext context) => const Center(
+    child: Padding(
+      padding: EdgeInsets.all(16),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.videocam_off_outlined, size: 32, color: Mau.dat),
+            SizedBox(height: 8),
+            Text(
+              'Chưa có hình camera',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w500,
+                color: Colors.white,
+              ),
+            ),
+            SizedBox(height: 4),
+            Text(
+              'Mở website trên máy tính để phát hình.',
+              style: TextStyle(fontSize: 14, color: Mau.dat),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _Nhan extends StatelessWidget {
+  final String chu;
+  final Color nen;
+  const _Nhan(this.chu, this.nen);
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: nen,
+      borderRadius: BorderRadius.circular(4),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      child: Text(
+        chu,
+        style: const TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          color: Colors.white,
+        ),
       ),
     ),
   );
@@ -121,20 +175,39 @@ class _VeKhung extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size s) {
+    const mau = Color(0xFFFF4D3D);
     final but = Paint()
-      ..color = const Color(0xFFFF4D3D)
+      ..color = mau
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2;
+      ..strokeWidth = 2.5;
     for (final k in khung) {
-      canvas.drawRect(
-        Rect.fromLTWH(
-          k.x * s.width,
-          k.y * s.height,
-          k.rong * s.width,
-          k.cao * s.height,
-        ),
-        but,
+      final o = Rect.fromLTWH(
+        k.x * s.width,
+        k.y * s.height,
+        k.rong * s.width,
+        k.cao * s.height,
       );
+      canvas.drawRect(o, but);
+      final chu = TextPainter(
+        text: TextSpan(
+          text: 'Người ${(k.diem * 100).round()}%',
+          style: const TextStyle(
+            fontFamily: 'Roboto',
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF3A0500),
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      // Khung sát mép trên thì đặt nhãn vào trong khung.
+      final tren = o.top >= chu.height + 4 ? o.top - chu.height - 4 : o.top;
+      canvas.drawRect(
+        Rect.fromLTWH(o.left - 1.25, tren, chu.width + 10, chu.height + 4),
+        Paint()..color = mau,
+      );
+      chu.paint(canvas, Offset(o.left + 4, tren + 2));
+      chu.dispose();
     }
   }
 

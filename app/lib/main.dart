@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'man_hinh/dang_nhap.dart';
+import 'man_hinh/giao_dien.dart';
 
 void main() => runApp(const UngDung());
 
@@ -11,10 +12,7 @@ class UngDung extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: 'UAV tuần tra',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1F4E79)),
-      cardTheme: const CardThemeData(margin: EdgeInsets.zero),
-    ),
+    theme: chuDe(),
     home: const ManDangNhap(),
   );
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:fl_chart/fl_chart.dart';
@@ -10,6 +11,8 @@ import '../dieu_khien.dart';
 import '../mo_hinh.dart';
 import 'camera.dart';
 import 'chung.dart';
+import 'giao_dien.dart';
+import 'hanh_trinh.dart';
 
 /// Trạm điều khiển trên máy tính: đồ thị, lái tay bằng bàn phím, ghi nhật ký.
 class ManMayTinh extends StatefulWidget {
@@ -22,6 +25,9 @@ class ManMayTinh extends StatefulWidget {
 class _ManMayTinhState extends State<ManMayTinh> with NgheThongBao {
   @override
   DieuKhien get dk => widget.dk;
+
+  @override
+  double get rongThongBao => 460;
 
   final _focus = FocusNode();
   final Set<LogicalKeyboardKey> _phim = {};
@@ -175,262 +181,365 @@ class _ManMayTinhState extends State<ManMayTinh> with NgheThongBao {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: dk,
-    builder: (context, _) => Focus(
-      focusNode: _focus,
-      autofocus: true,
-      onKeyEvent: _nhanPhim,
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text('Trạm điều khiển UAV ${dk.uav ?? ''}'),
-          actions: [
-            NhanKetNoi(dk),
-            const SizedBox(width: 8),
-            NutDangXuat(dk, truocKhiThoat: _dungLaiTay),
-            const SizedBox(width: 8),
-          ],
-        ),
-        body: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(width: 300, child: _cotDieuKhien(context)),
-              const SizedBox(width: 16),
-              Expanded(child: _cotDoThi()),
-              const SizedBox(width: 16),
-              SizedBox(
-                width: 340,
-                child: Column(
-                  children: [
-                    KhungCamera(dk),
-                    const SizedBox(height: 12),
-                    Expanded(child: _cotCanhBao(context)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-
-  Widget _cotCanhBao(BuildContext context) => Card(
-    clipBehavior: Clip.antiAlias,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(12),
-          child: Text(
-            'Cảnh báo (${dk.soChuaXem} chưa xem)',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-        ),
-        Expanded(
-          child: Material(
-            type: MaterialType.transparency,
-            child: DsCanhBao(dk),
-          ),
-        ),
-      ],
-    ),
-  );
-
-  Widget _cotDieuKhien(BuildContext context) {
-    final d = dk.moiNhat;
-    final khanCap = d?.trangThai == 'EMERGENCY';
-    final duoc = dk.raLenhDuoc && !khanCap;
-    Widget nut(String chu, String loai) => SizedBox(
-      width: 146,
-      child: FilledButton.tonal(
-        onPressed: duoc ? () => _lenh(loai, chu) : null,
-        child: Text(chu),
-      ),
-    );
-    return ListView(
-      children: [
-        Text('Trạng thái', style: Theme.of(context).textTheme.bodySmall),
-        Text(
-          d?.tenHienThi ?? 'Chưa có dữ liệu',
-          style: Theme.of(context).textTheme.headlineSmall
-              ?.copyWith(color: khanCap ? mauMucDo('critical') : null),
-        ),
-        const SizedBox(height: 8),
-        GridView.count(
-          crossAxisCount: 2,
-          mainAxisSpacing: 8,
-          crossAxisSpacing: 8,
-          childAspectRatio: 1.9,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          children: cacOSoLieu(d),
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            nut('Cất cánh', 'TAKEOFF'),
-            nut('Tuần tra', 'START_PATROL'),
-            nut('Quay về', 'RTL'),
-            nut('Hạ cánh', 'LAND'),
-          ],
-        ),
-        const SizedBox(height: 8),
-        khanCap
-            ? FilledButton(
-                onPressed: dk.raLenhDuoc
-                    ? () => _lenh('RESET', 'Xác nhận an toàn')
-                    : null,
-                child: const Text('Đã an toàn, về trạng thái chờ'),
-              )
-            : FilledButton(
-                onPressed: dk.noiMayChu
-                    ? () => _lenh('ESTOP', 'Dừng khẩn cấp')
-                    : null,
-                style: FilledButton.styleFrom(
-                  backgroundColor: mauMucDo('critical'),
-                  foregroundColor: Colors.white,
-                ),
-                child: const Text('Dừng khẩn cấp'),
-              ),
-        const SizedBox(height: 12),
-        Card(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SwitchListTile(
-                title: const Text('Lái tay'),
-                value: _laiTay,
-                onChanged: duoc || _laiTay ? _doiLaiTay : null,
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+    builder: (context, _) {
+      final nenThanh = mauKetNoi(dk);
+      return Focus(
+        focusNode: _focus,
+        autofocus: true,
+        onKeyEvent: _nhanPhim,
+        child: Scaffold(
+          appBar: AppBar(
+            toolbarHeight: 52,
+            backgroundColor: nenThanh,
+            foregroundColor: nenThanh == null ? null : Colors.white,
+            shape: const Border(bottom: BorderSide(color: Mau.vien)),
+            title: NhanKetNoi(dk),
+            actions: [
+              Center(
                 child: Text(
-                  'W/S tiến lùi, A/D sang trái phải\n'
-                  'R/F lên xuống, Q/E xoay\n'
-                  '${_phim.isEmpty ? 'Chưa giữ phím nào' : 'Đang giữ: ${_phim.map((p) => p.keyLabel).join(' ')}'}',
+                  dk.uav ?? '',
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: nenThanh == null ? Mau.mo : Colors.white,
+                  ),
                 ),
               ),
+              const SizedBox(width: 12),
+              NutDangXuat(dk, truocKhiThoat: _dungLaiTay),
+              const SizedBox(width: 8),
             ],
           ),
-        ),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
+          body: LayoutBuilder(
+            builder: (_, c) => Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  dk.dangGhi
-                      ? 'Đang ghi: ${dk.banGhi.length} dòng'
-                      : 'Nhật ký: ${dk.banGhi.length} dòng',
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton(
-                  onPressed: dk.batTatGhi,
-                  child: Text(dk.dangGhi ? 'Dừng ghi' : 'Bắt đầu ghi mới'),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton(
-                  onPressed: dk.banGhi.isEmpty ? null : _xuatCsv,
-                  child: const Text('Xuất CSV'),
-                ),
+                SizedBox(width: 332, child: _cotDieuKhien()),
+                const VerticalDivider(width: 1),
+                // Cửa sổ hẹp thì xếp cảnh báo xuống dưới số đo thay vì bóp nhỏ camera.
+                if (c.maxWidth < 1080)
+                  Expanded(
+                    child: ListView(
+                      children: [
+                        KhungCamera(dk),
+                        SizedBox(height: 200, child: _soDo()),
+                        const Divider(),
+                        SizedBox(height: 420, child: _cotCanhBao()),
+                      ],
+                    ),
+                  )
+                else ...[
+                  Expanded(
+                    child: Column(
+                      children: [
+                        Expanded(child: Center(child: KhungCamera(dk))),
+                        const Divider(),
+                        SizedBox(
+                          height: (c.maxHeight * 0.27).clamp(160.0, 260.0),
+                          child: _soDo(),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const VerticalDivider(width: 1),
+                  SizedBox(width: 332, child: _cotCanhBao()),
+                ],
               ],
             ),
+          ),
+        ),
+      );
+    },
+  );
+
+  Widget _cotCanhBao() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+        child: Row(
+          children: [
+            const Expanded(child: Text('Cảnh báo', style: chuMuc)),
+            if (dk.soChuaXem > 0)
+              Text(
+                '${dk.soChuaXem} chưa xem',
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: Mau.nguyCap,
+                ),
+              ),
+          ],
+        ),
+      ),
+      const Divider(),
+      Expanded(child: DsCanhBao(dk)),
+    ],
+  );
+
+  Widget _cotDieuKhien() => ListView(
+    children: [
+      HanhTrinh(dk, chieuCao: 84),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            HangLenh(dk, _lenh),
+            const SizedBox(height: 10),
+            NutKhanCap(dk, _lenh),
+          ],
+        ),
+      ),
+      const Divider(),
+      _bangLaiTay(),
+      const Divider(),
+      _nhatKy(),
+    ],
+  );
+
+  Widget _bangLaiTay() {
+    final o = dk.moiNhat?.trangThai;
+    final duoc = dk.raLenhDuoc && o != 'EMERGENCY' && o != 'IDLE';
+    Widget phim(LogicalKeyboardKey p, String viec) => Expanded(
+      child: _Phim(p.keyLabel, viec, bat: _laiTay, giu: _phim.contains(p)),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SwitchListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+          title: const Text('Lái tay', style: chuMuc),
+          subtitle: Text(
+            _laiTay
+                ? 'Nhả hết phím thì UAV đứng yên.'
+                : duoc
+                ? 'Bật để lái bằng bàn phím.'
+                : 'Chỉ lái được khi UAV đang bay.',
+            style: chuPhu,
+          ),
+          value: _laiTay,
+          onChanged: duoc || _laiTay ? _doiLaiTay : null,
+        ),
+        // Xếp đúng vị trí các phím trên bàn phím thật.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+          child: Column(
+            spacing: 6,
+            children: [
+              Row(
+                spacing: 6,
+                children: [
+                  phim(LogicalKeyboardKey.keyQ, 'Xoay trái'),
+                  phim(LogicalKeyboardKey.keyW, 'Tiến'),
+                  phim(LogicalKeyboardKey.keyE, 'Xoay phải'),
+                  phim(LogicalKeyboardKey.keyR, 'Lên'),
+                ],
+              ),
+              Row(
+                spacing: 6,
+                children: [
+                  phim(LogicalKeyboardKey.keyA, 'Sang trái'),
+                  phim(LogicalKeyboardKey.keyS, 'Lùi'),
+                  phim(LogicalKeyboardKey.keyD, 'Sang phải'),
+                  phim(LogicalKeyboardKey.keyF, 'Xuống'),
+                ],
+              ),
+            ],
           ),
         ),
       ],
     );
   }
 
-  Widget _cotDoThi() => Column(
+  Widget _nhatKy() => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Expanded(child: Text('Nhật ký bay', style: chuMuc)),
+            if (dk.dangGhi) ...[
+              const Icon(
+                Icons.fiber_manual_record,
+                size: 14,
+                color: Mau.nguyCap,
+              ),
+              const SizedBox(width: 4),
+            ],
+            Text(
+              dk.dangGhi
+                  ? 'Đang ghi, ${dk.banGhi.length} dòng'
+                  : '${dk.banGhi.length} dòng',
+              style: chuPhu,
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          spacing: 8,
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: dk.batTatGhi,
+                child: Text(dk.dangGhi ? 'Dừng ghi' : 'Ghi mới'),
+              ),
+            ),
+            Expanded(
+              child: OutlinedButton(
+                onPressed: dk.banGhi.isEmpty ? null : _xuatCsv,
+                child: const Text('Xuất CSV'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+
+  Widget _soDo() => Column(
     children: [
-      Expanded(child: _doThi('Độ cao (m)', (d) => d.doCao, toiThieu: 0)),
-      const SizedBox(height: 12),
-      Expanded(child: _doThi('Pin (%)', (d) => d.pin, toiThieu: 0, toiDa: 100)),
-      const SizedBox(height: 12),
       Expanded(
-        child: _doThi(
-          'Khoảng cách vật cản (cm)',
-          (d) => d.khoangCach,
-          toiThieu: 0,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (i, l) in cacDaiLuong.indexed) ...[
+              if (i > 0) const VerticalDivider(width: 1),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SoDo(l, dk),
+                      const SizedBox(height: 8),
+                      Expanded(child: _doThi(l)),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      const Padding(
+        padding: EdgeInsets.fromLTRB(14, 0, 14, 8),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            'Đồ thị 2 phút gần nhất, rê chuột để xem từng lúc.',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12, color: Mau.mo),
+          ),
         ),
       ),
     ],
   );
 
-  Widget _doThi(
-    String ten,
-    double Function(DuLieuBay) lay, {
-    double? toiThieu,
-    double? toiDa,
-  }) {
+  /// Đồ thị 2 phút gần nhất, rê chuột để xem giá trị từng lúc.
+  Widget _doThi(DaiLuong l) {
     final ds = dk.lichSu;
-    final cuoi = ds.isEmpty ? null : ds.last.thoiGian;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 20, 8),
+    if (ds.isEmpty) {
+      return const Center(child: Text('Đang chờ dữ liệu', style: chuPhu));
+    }
+    final cuoi = ds.last.thoiGian;
+    final caoNhat = ds.map(l.lay).reduce(max);
+    // Trục nhảy theo từng bậc để đồ thị không giật mỗi khi có số mới.
+    final dinh = caoNhat <= l.dinh
+        ? l.dinh
+        : (caoNhat / l.dinh).ceil() * l.dinh;
+    return LineChart(
+      duration: Duration.zero,
+      LineChartData(
+        minX: -DieuKhien.soDiemDoThi.toDouble(),
+        maxX: 0,
+        minY: 0,
+        maxY: dinh,
+        clipData: const FlClipData.all(),
+        borderData: FlBorderData(
+          border: const Border(bottom: BorderSide(color: Color(0xFF7D939F))),
+        ),
+        gridData: const FlGridData(show: false),
+        titlesData: const FlTitlesData(show: false),
+        extraLinesData: ExtraLinesData(
+          horizontalLines: [
+            if (l.nguong != null)
+              HorizontalLine(
+                y: l.nguong!,
+                color: Mau.nguyCap.withValues(alpha: 0.6),
+                strokeWidth: 1,
+                dashArray: [4, 4],
+              ),
+          ],
+        ),
+        lineTouchData: LineTouchData(
+          touchTooltipData: LineTouchTooltipData(
+            getTooltipColor: (_) => Mau.muc,
+            fitInsideHorizontally: true,
+            fitInsideVertically: true,
+            getTooltipItems: (cham) => [
+              for (final c in cham)
+                LineTooltipItem(
+                  '${c.y.toStringAsFixed(l.soLe)} ${l.donVi}\n'
+                  '${-c.x.round()} giây trước',
+                  const TextStyle(fontSize: 12, color: Colors.white),
+                ),
+            ],
+          ),
+        ),
+        lineBarsData: [
+          LineChartBarData(
+            spots: [
+              for (final d in ds)
+                FlSpot(
+                  d.thoiGian.difference(cuoi).inMilliseconds / 1000,
+                  l.lay(d),
+                ),
+            ],
+            color: Mau.muc,
+            barWidth: 2,
+            dotData: const FlDotData(show: false),
+            belowBarData: BarAreaData(show: true, color: Mau.troi),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Một phím lái. Đang giữ thì đổi sang nền đậm.
+class _Phim extends StatelessWidget {
+  final String chu, viec;
+  final bool bat, giu;
+  const _Phim(this.chu, this.viec, {required this.bat, required this.giu});
+
+  @override
+  Widget build(BuildContext context) {
+    final mau = giu
+        ? Colors.white
+        : bat
+        ? Mau.muc
+        : Mau.mo;
+    return Container(
+      height: 48,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      decoration: BoxDecoration(
+        color: giu
+            ? Mau.muc
+            : bat
+            ? Mau.troi
+            : Colors.white,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: bat ? Mau.muc : Mau.vien),
+      ),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Text(ten, style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: 6),
-            Expanded(
-              child: cuoi == null
-                  ? const Center(child: Text('Đang chờ dữ liệu'))
-                  : LineChart(
-                      duration: Duration.zero,
-                      LineChartData(
-                        minX: -DieuKhien.soDiemDoThi.toDouble(),
-                        maxX: 0,
-                        minY: toiThieu,
-                        maxY: toiDa,
-                        clipData: const FlClipData.all(),
-                        borderData: FlBorderData(show: false),
-                        gridData: const FlGridData(drawVerticalLine: false),
-                        titlesData: FlTitlesData(
-                          topTitles: const AxisTitles(),
-                          rightTitles: const AxisTitles(),
-                          leftTitles: const AxisTitles(
-                            sideTitles: SideTitles(
-                              showTitles: true,
-                              reservedSize: 44,
-                              maxIncluded: false,
-                            ),
-                          ),
-                          bottomTitles: AxisTitles(
-                            sideTitles: SideTitles(
-                              showTitles: true,
-                              interval: 30,
-                              reservedSize: 30,
-                              getTitlesWidget: (v, m) => SideTitleWidget(
-                                meta: m,
-                                child: Text(v == 0 ? '0 s' : '${v.round()} s'),
-                              ),
-                            ),
-                          ),
-                        ),
-                        lineBarsData: [
-                          LineChartBarData(
-                            spots: [
-                              for (final d in ds)
-                                FlSpot(
-                                  d.thoiGian.difference(cuoi).inMilliseconds /
-                                      1000,
-                                  lay(d),
-                                ),
-                            ],
-                            color: Theme.of(context).colorScheme.primary,
-                            barWidth: 2,
-                            dotData: const FlDotData(show: false),
-                          ),
-                        ],
-                      ),
-                    ),
-            ),
+            Text(chu, style: chuSo(18, mau: mau)),
+            Text(viec, style: TextStyle(fontSize: 12, color: mau)),
           ],
         ),
       ),

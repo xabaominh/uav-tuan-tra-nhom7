@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../dieu_khien.dart';
 import 'camera.dart';
 import 'chung.dart';
+import 'giao_dien.dart';
+import 'hanh_trinh.dart';
 
 /// App điện thoại: xem trạng thái, ra lệnh nhanh, nhận cảnh báo.
 class ManDienThoai extends StatefulWidget {
@@ -18,6 +20,13 @@ class _ManDienThoaiState extends State<ManDienThoai> with NgheThongBao {
   int _the = 0;
 
   @override
+  VoidCallback? get xemCanhBao => _the == 1 ? null : () => _doiThe(1);
+
+  void _doiThe(int i) {
+    if (mounted) setState(() => _the = i);
+  }
+
+  @override
   void dispose() {
     super.dispose();
     dk.dispose();
@@ -26,100 +35,119 @@ class _ManDienThoaiState extends State<ManDienThoai> with NgheThongBao {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: dk,
-    builder: (context, _) => Scaffold(
-      appBar: AppBar(
-        title: Text(_the == 0 ? 'Điều khiển' : 'Cảnh báo'),
-        actions: [NhanKetNoi(dk), NutDangXuat(dk)],
-      ),
-      body: _the == 0 ? _dieuKhien(context) : DsCanhBao(dk),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _the,
-        onDestinationSelected: (i) => setState(() => _the = i),
-        destinations: [
-          const NavigationDestination(
-            icon: Icon(Icons.flight),
-            label: 'Điều khiển',
-          ),
-          NavigationDestination(
-            icon: Badge.count(
-              count: dk.soChuaXem,
-              isLabelVisible: dk.soChuaXem > 0,
-              child: const Icon(Icons.notifications),
-            ),
-            label: 'Cảnh báo',
-          ),
-        ],
-      ),
+    builder: (context, _) {
+      final co = MediaQuery.sizeOf(context);
+      final ngang = co.width > co.height && co.width >= 600;
+      final nenThanh = mauKetNoi(dk);
+      return Scaffold(
+        appBar: AppBar(
+          toolbarHeight: ngang ? 48 : 56,
+          backgroundColor: nenThanh,
+          foregroundColor: nenThanh == null ? null : Colors.white,
+          title: NhanKetNoi(dk),
+          actions: [NutDangXuat(dk), const SizedBox(width: 4)],
+        ),
+        body: ngang ? _manNgang() : _manDoc(),
+        bottomNavigationBar: ngang
+            ? null
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _nutKhanCap(),
+                  NavigationBar(
+                    selectedIndex: _the,
+                    onDestinationSelected: _doiThe,
+                    destinations: [
+                      const NavigationDestination(
+                        icon: Icon(Icons.flight),
+                        label: 'Điều khiển',
+                      ),
+                      NavigationDestination(icon: _chuong(), label: 'Cảnh báo'),
+                    ],
+                  ),
+                ],
+              ),
+      );
+    },
+  );
+
+  Widget _chuong() => Badge.count(
+    count: dk.soChuaXem,
+    isLabelVisible: dk.soChuaXem > 0,
+    backgroundColor: Mau.nguyCap,
+    child: const Icon(Icons.notifications),
+  );
+
+  /// Luôn nằm ngoài phần cuộn để lúc nào cũng bấm được.
+  Widget _nutKhanCap() => DecoratedBox(
+    decoration: const BoxDecoration(
+      color: Colors.white,
+      border: Border(top: BorderSide(color: Mau.vien)),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+      child: NutKhanCap(dk, dk.lenh, phaiGiu: true),
     ),
   );
 
-  Widget _dieuKhien(BuildContext context) {
-    final d = dk.moiNhat;
-    final khanCap = d?.trangThai == 'EMERGENCY';
-    Widget nut(String chu, IconData hinh, String loai) =>
-        FilledButton.tonalIcon(
-          onPressed: dk.raLenhDuoc && !khanCap
-              ? () => dk.lenh(loai, chu)
-              : null,
-          icon: Icon(hinh),
-          label: Text(chu),
-          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+  Widget _manDoc() => _the == 1
+      ? DsCanhBao(dk)
+      : ListView(
+          children: [
+            KhungCamera(dk, tyLeTrong: 5 / 2),
+            ..._bangDieuKhien(),
+          ],
         );
-    return ListView(
-      padding: const EdgeInsets.all(16),
+
+  /// Cầm ngang: hình camera bên trái, điều khiển bên phải dưới ngón cái.
+  Widget _manNgang() => SafeArea(
+    top: false,
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        KhungCamera(dk),
-        const SizedBox(height: 12),
-        Text('Trạng thái', style: Theme.of(context).textTheme.bodySmall),
-        Text(
-          d?.tenHienThi ?? 'Chưa có dữ liệu',
-          style: Theme.of(context).textTheme.headlineMedium
-              ?.copyWith(color: khanCap ? mauMucDo('critical') : null),
-        ),
-        const SizedBox(height: 12),
-        GridView.count(
-          crossAxisCount: 2,
-          mainAxisSpacing: 8,
-          crossAxisSpacing: 8,
-          childAspectRatio: 2.1,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          children: cacOSoLieu(d),
-        ),
-        const SizedBox(height: 16),
-        nut('Cất cánh', Icons.flight_takeoff, 'TAKEOFF'),
-        const SizedBox(height: 8),
-        nut('Tuần tra', Icons.route, 'START_PATROL'),
-        const SizedBox(height: 8),
-        nut('Quay về', Icons.home, 'RTL'),
-        const SizedBox(height: 8),
-        nut('Hạ cánh', Icons.flight_land, 'LAND'),
-        const SizedBox(height: 16),
-        if (khanCap)
-          FilledButton(
-            onPressed: dk.raLenhDuoc
-                ? () => dk.lenh('RESET', 'Xác nhận an toàn')
-                : null,
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(56),
+        NavigationRail(
+          selectedIndex: _the,
+          onDestinationSelected: _doiThe,
+          labelType: NavigationRailLabelType.all,
+          destinations: [
+            const NavigationRailDestination(
+              icon: Icon(Icons.flight),
+              label: Text('Điều khiển'),
             ),
-            child: const Text('Đã an toàn, cho UAV về trạng thái chờ'),
-          )
-        else
-          // Giữ nút để tránh chạm nhầm làm UAV tắt động cơ giữa trời.
-          FilledButton(
-            onPressed: dk.noiMayChu ? () {} : null,
-            onLongPress: dk.noiMayChu
-                ? () => dk.lenh('ESTOP', 'Dừng khẩn cấp')
-                : null,
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(56),
-              backgroundColor: mauMucDo('critical'),
-              foregroundColor: Colors.white,
+            NavigationRailDestination(
+              icon: _chuong(),
+              label: const Text('Cảnh báo'),
             ),
-            child: const Text('Giữ để dừng khẩn cấp'),
+          ],
+        ),
+        Expanded(
+          child: _the == 1 ? DsCanhBao(dk) : Center(child: KhungCamera(dk)),
+        ),
+        SizedBox(
+          width: 340,
+          child: Column(
+            children: [
+              Expanded(child: ListView(children: _bangDieuKhien(caoHinh: 52))),
+              _nutKhanCap(),
+            ],
           ),
+        ),
       ],
-    );
-  }
+    ),
+  );
+
+  List<Widget> _bangDieuKhien({double caoHinh = 76}) => [
+    HanhTrinh(dk, chieuCao: caoHinh),
+    Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      child: HangLenh(dk, dk.lenh),
+    ),
+    Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      child: Row(
+        spacing: 12,
+        children: [for (final l in cacDaiLuong) Expanded(child: SoDo(l, dk))],
+      ),
+    ),
+  ];
 }

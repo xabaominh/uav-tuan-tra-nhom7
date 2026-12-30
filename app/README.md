@@ -46,8 +46,11 @@ flutter build windows --release  # build/windows/x64/runner/Release (nộp cả 
 | lib/mo_hinh.dart | Kiểu dữ liệu bay, cảnh báo, tạo CSV |
 | lib/ket_noi.dart | Gọi REST và mở WebSocket theo API-APP.md |
 | lib/dieu_khien.dart | Trạng thái chung, nối lại khi mất mạng, theo dõi phản hồi lệnh |
+| lib/man_hinh/giao_dien.dart | Màu, kiểu chữ, kiểu nút dùng chung |
+| lib/man_hinh/hanh_trinh.dart | Hình đường bay, bốn nút lệnh, nút dừng khẩn cấp |
+| lib/man_hinh/chung.dart | Số đo, danh sách cảnh báo, thông báo |
 | lib/man_hinh/dang_nhap.dart | Đăng nhập, chọn giao diện theo thiết bị |
 | lib/man_hinh/camera.dart | Hình camera và khung quanh người |
 | lib/man_hinh/dien_thoai.dart | Giao diện app |
 | lib/man_hinh/may_tinh.dart | Đồ thị, lái tay, nhật ký CSV |
-| test/ung_dung_test.dart | 22 bài kiểm tra, chạy bằng `flutter test` |
+| test/ung_dung_test.dart | 30 bài kiểm tra, chạy bằng `flutter test` |

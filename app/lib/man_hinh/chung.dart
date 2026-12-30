@@ -5,11 +5,12 @@ import 'package:flutter/material.dart';
 import '../dieu_khien.dart';
 import '../mo_hinh.dart';
 import 'dang_nhap.dart';
+import 'giao_dien.dart';
 
 Color mauMucDo(String m) => switch (m) {
-  'critical' => const Color(0xFFB3261E),
-  'warning' => const Color(0xFFB26A00),
-  _ => const Color(0xFF1F4E79),
+  'critical' => Mau.nguyCap,
+  'warning' => Mau.canhBao,
+  _ => Mau.mo,
 };
 
 /// Màn hình cũ bị hủy sẽ tự đóng luồng dữ liệu và camera.
@@ -23,19 +24,35 @@ void veDangNhap(BuildContext context, [String? loi]) =>
 /// Hiện phản hồi lệnh và cảnh báo mới ở cuối màn hình, hết phiên thì về màn đăng nhập.
 mixin NgheThongBao<T extends StatefulWidget> on State<T> {
   DieuKhien get dk;
+
+  /// Bề ngang thông báo. Để null thì rộng gần bằng màn hình.
+  double? get rongThongBao => null;
+
+  /// Việc làm khi bấm "Xem" trên cảnh báo mới. Để null thì không có nút.
+  VoidCallback? get xemCanhBao => null;
+
   final List<StreamSubscription<Object>> _nghe = [];
 
   @override
   void initState() {
     super.initState();
     _nghe.add(dk.thongBao.listen((s) => _hien(s)));
-    _nghe.add(
-      dk.canhBaoMoi.listen(
-        (c) => _hien('${c.tieuDe}. ${c.noiDung}', mauMucDo(c.mucDo)),
-      ),
-    );
+    _nghe.add(dk.canhBaoMoi.listen(_hienCanhBao));
     dk.addListener(_xemPhien);
   }
+
+  void _hienCanhBao(CanhBao c) => _hien(
+    '${c.tieuDe}. ${c.noiDung}',
+    mau: mauMucDo(c.mucDo),
+    hinh: hinhCanhBao(c.loai),
+    nut: xemCanhBao == null
+        ? null
+        : SnackBarAction(
+            label: 'Xem',
+            textColor: Colors.white,
+            onPressed: () => xemCanhBao?.call(),
+          ),
+  );
 
   void _xemPhien() {
     if (!dk.hetPhien || !mounted) return;
@@ -48,11 +65,28 @@ mixin NgheThongBao<T extends StatefulWidget> on State<T> {
     }
   }
 
-  void _hien(String s, [Color? mau]) {
+  void _hien(String s, {Color? mau, IconData? hinh, SnackBarAction? nut}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(s), backgroundColor: mau));
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          width: rongThongBao,
+          backgroundColor: mau,
+          persist: false,
+          action: nut,
+          content: Row(
+            children: [
+              if (hinh != null) ...[
+                Icon(hinh, color: Colors.white),
+                const SizedBox(width: 12),
+              ],
+              Expanded(child: Text(s)),
+            ],
+          ),
+        ),
+      );
   }
 
   @override
@@ -65,25 +99,42 @@ mixin NgheThongBao<T extends StatefulWidget> on State<T> {
   }
 }
 
+/// Màu nền thanh trên cùng: có sự cố kết nối thì cả thanh đổi màu.
+Color? mauKetNoi(DieuKhien dk) => dk.hetPhien || !dk.noiMayChu
+    ? Mau.nguyCap
+    : !dk.uavTrucTuyen
+    ? Mau.canhBao
+    : null;
+
 class NhanKetNoi extends StatelessWidget {
   final DieuKhien dk;
   const NhanKetNoi(this.dk, {super.key});
 
   @override
   Widget build(BuildContext context) {
-    final (chu, mau) = dk.hetPhien
-        ? ('Phiên đã hết hạn', const Color(0xFFB3261E))
+    final (chu, hinh) = dk.hetPhien
+        ? ('Phiên đã hết hạn', Icons.lock_clock)
         : !dk.noiMayChu
-        ? ('Mất kết nối máy chủ', const Color(0xFFB3261E))
+        ? ('Mất kết nối máy chủ', Icons.cloud_off)
         : !dk.uavTrucTuyen
-        ? ('UAV ngoại tuyến', const Color(0xFFB26A00))
-        : ('UAV trực tuyến', const Color(0xFF2E7D32));
+        ? ('UAV ngoại tuyến', Icons.wifi_off)
+        : ('UAV trực tuyến', Icons.wifi);
+    final suCo = mauKetNoi(dk) != null;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(Icons.circle, size: 12, color: mau),
-        const SizedBox(width: 6),
-        Text(chu),
+        Icon(hinh, size: 22, color: suCo ? Colors.white : Mau.tot),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Text(
+            chu,
+            overflow: TextOverflow.ellipsis,
+            style: chuMuc.copyWith(
+              fontSize: 17,
+              color: suCo ? Colors.white : Mau.muc,
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -118,118 +169,297 @@ class _NutDangXuatState extends State<NutDangXuat> {
   );
 }
 
-class OSoLieu extends StatelessWidget {
-  final String ten, giaTri;
-  final Color? mau;
-  const OSoLieu(this.ten, this.giaTri, {this.mau, super.key});
+/// Một đại lượng đo được: cách đọc giá trị, đơn vị và ngưỡng nguy hiểm.
+class DaiLuong {
+  final String ten, donVi;
+  final double Function(DuLieuBay) lay;
+  final int soLe;
+
+  /// Dưới ngưỡng này thì số chuyển đỏ.
+  final double? nguong;
+
+  /// Trục đứng của đồ thị cao ít nhất tới đây.
+  final double dinh;
+  const DaiLuong(
+    this.ten,
+    this.donVi,
+    this.lay, {
+    required this.dinh,
+    this.soLe = 0,
+    this.nguong,
+  });
+
+  bool xau(DuLieuBay d) => nguong != null && lay(d) < nguong!;
+  String chu(DuLieuBay d) => lay(d).toStringAsFixed(soLe);
+}
+
+final cacDaiLuong = [
+  DaiLuong('Pin', '%', (d) => d.pin, dinh: 100, nguong: 20),
+  DaiLuong('Độ cao', 'm', (d) => d.doCao, dinh: 10, soLe: 1),
+  DaiLuong('Tốc độ', 'm/s', (d) => d.tocDo, dinh: 5, soLe: 1),
+  DaiLuong('Vật cản', 'cm', (d) => d.khoangCach, dinh: 400, nguong: 80),
+];
+
+/// Số đo mới nhất. Số xấu thì đỏ và có dấu cảnh báo, số cũ thì nhạt đi.
+class SoDo extends StatelessWidget {
+  final DaiLuong loai;
+  final DieuKhien dk;
+  const SoDo(this.loai, this.dk, {super.key});
 
   @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+  Widget build(BuildContext context) {
+    final d = dk.moiNhat;
+    final xau = d != null && dk.raLenhDuoc && loai.xau(d);
+    final mau = xau
+        ? Mau.nguyCap
+        : dk.raLenhDuoc
+        ? Mau.muc
+        : Mau.mo;
+    return MergeSemantics(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            ten,
+            loai.ten,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodySmall,
+            style: chuPhu,
           ),
           FittedBox(
             fit: BoxFit.scaleDown,
-            child: Text(
-              giaTri,
-              style: Theme.of(context).textTheme.titleLarge
-                  ?.copyWith(color: mau),
+            alignment: Alignment.centerLeft,
+            child: Row(
+              children: [
+                Text.rich(
+                  TextSpan(
+                    text: d == null ? '--' : loai.chu(d),
+                    style: chuSo(26, mau: mau),
+                    children: [
+                      TextSpan(
+                        text: ' ${loai.donVi}',
+                        style: TextStyle(
+                          fontFamily: 'Roboto',
+                          fontSize: 14,
+                          fontWeight: FontWeight.w400,
+                          color: xau ? mau : Mau.mo,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (xau) ...[
+                  const SizedBox(width: 4),
+                  const Icon(Icons.warning, size: 16, color: Mau.nguyCap),
+                ],
+              ],
             ),
           ),
         ],
       ),
-    ),
-  );
+    );
+  }
 }
 
-List<Widget> cacOSoLieu(DuLieuBay? d) => [
-  OSoLieu(
-    'Pin',
-    d == null ? '--' : '${d.pin.round()}%',
-    mau: d != null && d.pin < 20 ? mauMucDo('critical') : null,
-  ),
-  OSoLieu('Độ cao', d == null ? '--' : '${d.doCao.toStringAsFixed(1)} m'),
-  OSoLieu('Tốc độ', d == null ? '--' : '${d.tocDo.toStringAsFixed(1)} m/s'),
-  OSoLieu(
-    'Vật cản',
-    d == null ? '--' : '${d.khoangCach.round()} cm',
-    mau: d != null && d.khoangCach < 80 ? mauMucDo('critical') : null,
-  ),
-];
+IconData hinhCanhBao(String loai) => switch (loai) {
+  'INTRUDER' => Icons.person_search,
+  'LOW_BATTERY' => Icons.battery_alert,
+  'LINK_LOST' => Icons.wifi_off,
+  'GPS_LOST' => Icons.location_off,
+  'GEOFENCE' => Icons.fence,
+  'MISSION_DONE' => Icons.flag,
+  'CRASH' || 'EMERGENCY' => Icons.dangerous,
+  _ => Icons.warning_amber,
+};
 
 class DsCanhBao extends StatelessWidget {
   final DieuKhien dk;
   const DsCanhBao(this.dk, {super.key});
 
-  void _xemAnh(BuildContext context, CanhBao c) => showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text(c.tieuDe),
-      content: SizedBox(
-        width: 640,
-        child: AspectRatio(
-          aspectRatio: 4 / 3,
-          child: Image.network(
-            dk.ketNoi.anhCanhBao(c.id),
-            headers: dk.ketNoi.dauXacThuc,
-            errorBuilder: (_, _, _) =>
-                const Center(child: Text('Không tải được ảnh')),
-          ),
+  Widget _anh(CanhBao c, BoxFit cach) => Image.network(
+    dk.ketNoi.anhCanhBao(c.id),
+    headers: dk.ketNoi.dauXacThuc,
+    fit: cach,
+    errorBuilder: (_, _, _) => const ColoredBox(
+      color: Mau.troi,
+      child: Center(
+        child: Icon(
+          Icons.broken_image_outlined,
+          color: Mau.mo,
+          semanticLabel: 'Không tải được ảnh',
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Đóng'),
-        ),
-      ],
     ),
   );
+
+  void _xemAnh(BuildContext context, CanhBao c) => showDialog<void>(
+    context: context,
+    builder: (context) => Dialog(
+      insetPadding: const EdgeInsets.all(16),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 800),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${c.tieuDe} lúc ${gioHoacNgay(c.thoiGian)}',
+                      style: chuMuc,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Đóng',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: AspectRatio(
+                aspectRatio: 4 / 3,
+                child: InteractiveViewer(
+                  maxScale: 5,
+                  child: _anh(c, BoxFit.contain),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _muc(BuildContext context, CanhBao c) {
+    final mau = c.daXem ? Mau.mo : mauMucDo(c.mucDo);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: c.daXem ? Mau.troi : mau,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              hinhCanhBao(c.loai),
+              size: 20,
+              color: c.daXem ? Mau.mo : Colors.white,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        c.tieuDe,
+                        style: chuMuc.copyWith(
+                          color: mau,
+                          fontWeight: c.daXem
+                              ? FontWeight.w500
+                              : FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(gioHoacNgay(c.thoiGian), style: chuPhu),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  c.noiDung,
+                  style: TextStyle(
+                    fontSize: 14,
+                    height: 1.4,
+                    color: c.daXem ? Mau.mo : Mau.muc,
+                  ),
+                ),
+                Text(
+                  '${c.lat.toStringAsFixed(5)}, ${c.lon.toStringAsFixed(5)}',
+                  style: chuPhu,
+                ),
+                if (c.coAnh)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Semantics(
+                      button: true,
+                      label: 'Phóng to ảnh chụp',
+                      child: Material(
+                        borderRadius: BorderRadius.circular(6),
+                        clipBehavior: Clip.antiAlias,
+                        child: SizedBox(
+                          width: 148,
+                          height: 111,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              _anh(c, BoxFit.cover),
+                              Material(
+                                type: MaterialType.transparency,
+                                child: InkWell(
+                                  onTap: () => _xemAnh(context, c),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (!c.daXem)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: OutlinedButton(
+                      onPressed: () => dk.xacNhan(c),
+                      child: const Text('Đánh dấu đã xem'),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     if (dk.canhBao.isEmpty) {
-      return const Center(child: Text('Chưa có cảnh báo nào'));
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Chưa có cảnh báo nào', style: chuMuc),
+              SizedBox(height: 4),
+              Text(
+                'Khi UAV phát hiện người, vật cản hoặc pin yếu, cảnh báo sẽ hiện ở đây.',
+                textAlign: TextAlign.center,
+                style: chuPhu,
+              ),
+            ],
+          ),
+        ),
+      );
     }
     return ListView.separated(
       itemCount: dk.canhBao.length,
-      separatorBuilder: (_, _) => const Divider(height: 1),
-      itemBuilder: (_, i) {
-        final c = dk.canhBao[i];
-        return ListTile(
-          leading: Icon(
-            c.loai == 'INTRUDER' ? Icons.person_search : Icons.warning_amber,
-            color: mauMucDo(c.mucDo),
-          ),
-          title: Text(
-            c.tieuDe,
-            style: TextStyle(
-              fontWeight: c.daXem ? FontWeight.normal : FontWeight.bold,
-            ),
-          ),
-          subtitle: Text(
-            '${c.noiDung}${c.coAnh ? ' (chạm để xem ảnh)' : ''}\n${gioPhutGiay(c.thoiGian)} · '
-            '${c.lat.toStringAsFixed(5)}, ${c.lon.toStringAsFixed(5)}',
-          ),
-          isThreeLine: true,
-          onTap: c.coAnh ? () => _xemAnh(context, c) : null,
-          trailing: c.daXem
-              ? const Text('Đã xem')
-              : TextButton(
-                  onPressed: () => dk.xacNhan(c),
-                  child: const Text('Xác nhận'),
-                ),
-        );
-      },
+      separatorBuilder: (_, _) => const Divider(),
+      itemBuilder: (context, i) => _muc(context, dk.canhBao[i]),
     );
   }
 }
