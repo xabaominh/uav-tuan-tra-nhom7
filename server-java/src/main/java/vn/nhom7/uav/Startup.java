@@ -4,6 +4,7 @@ import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.stereotype.Component;
 import vn.nhom7.uav.auth.PasswordMark;
 import vn.nhom7.uav.live.CommandService;
+import vn.nhom7.uav.live.FlightRecorder;
 import vn.nhom7.uav.live.Heartbeat;
 import vn.nhom7.uav.live.UavMessageHandler;
 import vn.nhom7.uav.mqtt.PahoUavLink;
@@ -12,13 +13,16 @@ import vn.nhom7.uav.mqtt.PahoUavLink;
 @Component
 class Startup implements SmartInitializingSingleton {
     private final PasswordMark passwordMark;
+    private final FlightRecorder flights;
     private final CommandService commands;
     private final PahoUavLink link;
     private final UavMessageHandler messages;
     private final Heartbeat heartbeat;
 
-    Startup(PasswordMark passwordMark, CommandService commands, PahoUavLink link, UavMessageHandler messages, Heartbeat heartbeat) {
+    Startup(PasswordMark passwordMark, FlightRecorder flights, CommandService commands, PahoUavLink link,
+            UavMessageHandler messages, Heartbeat heartbeat) {
         this.passwordMark = passwordMark;
+        this.flights = flights;
         this.commands = commands;
         this.link = link;
         this.messages = messages;
@@ -28,6 +32,7 @@ class Startup implements SmartInitializingSingleton {
     @Override
     public void afterSingletonsInstantiated() {
         passwordMark.endSessionsOfOldPassword();
+        flights.resume();
         commands.loadMission();
         link.start(messages::handle);
         heartbeat.start();

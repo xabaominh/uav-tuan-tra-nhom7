@@ -18,13 +18,16 @@ public class UavMessageHandler implements Beat {
 
     private final LiveState live;
     private final CommandService commands;
+    private final FlightRecorder flights;
     private final Broadcaster broadcaster;
     private final JsonMapper json;
     private final Clock clock;
 
-    public UavMessageHandler(LiveState live, CommandService commands, Broadcaster broadcaster, JsonMapper json, Clock clock) {
+    public UavMessageHandler(LiveState live, CommandService commands, FlightRecorder flights,
+                             Broadcaster broadcaster, JsonMapper json, Clock clock) {
         this.live = live;
         this.commands = commands;
+        this.flights = flights;
         this.broadcaster = broadcaster;
         this.json = json;
         this.clock = clock;
@@ -56,6 +59,7 @@ public class UavMessageHandler implements Beat {
         live.state = d;
         live.lastSeen = now;
         live.declared = true;
+        flights.store(d);
         commands.forgetLostMission(d);
         announceStatus();
         broadcaster.broadcast("telemetry", d);

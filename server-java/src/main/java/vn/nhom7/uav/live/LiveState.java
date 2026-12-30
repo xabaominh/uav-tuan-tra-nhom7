@@ -28,6 +28,7 @@ public class LiveState {
     Long uavMs;             // đồng hồ của UAV (ms từ lúc mở máy) trong telemetry mới nhất
     boolean declared;       // giá trị online gần nhất từ chủ đề status
     boolean announced;      // giá trị online đã báo cho các phần mềm
+    Long flightId;          // chuyến bay đang ghi
     JsonNode mission;       // lộ trình UAV đã nhận gần nhất, để website mở lại vẫn vẽ được
     final Deque<JsonNode> events = new ArrayDeque<>();  // các cảnh báo có id mà UAV vừa gửi, để báo đã nhận và bỏ bản gửi lại
 
@@ -54,6 +55,10 @@ public class LiveState {
 
     public boolean online() {
         return locked(() -> declared && Times.now(clock) - lastSeen < offlineAfter);
+    }
+
+    public Long flightId() {
+        return locked(() -> flightId);
     }
 
     /** Trạng thái cho GET /api/uavs/{id}/state. */
