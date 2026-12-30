@@ -64,14 +64,18 @@ function Dashboard() {
   }, [])
 
   useEffect(() => {
-    api('/uavs').then(async ([u]) => {
-      setUav(u)
-      const s = await api(`/uavs/${u.id}/state`)
-      setOnline(s.online)
-      if (s.state) setTele(s)
-      if (s.mission) setMission(s.mission)
-    })
-    api('/alerts').then(setAlerts)
+    const load = () => {
+      api('/uavs').then(async ([u]) => {
+        setUav(u)
+        const s = await api(`/uavs/${u.id}/state`)
+        setOnline(s.online)
+        if (s.state) setTele(s)
+        setMission(s.mission)
+      })
+      // Giữ cảnh báo vừa tới qua WebSocket trong lúc chờ danh sách
+      api('/alerts').then((list) => setAlerts((a) => [...a.filter((x) => x.id > (list[0]?.id ?? 0)), ...list]))
+    }
+    load()
     let prev = null, stale
     const seen = new Set()
     return openSocket(({ type, data }) => {
@@ -98,7 +102,7 @@ function Dashboard() {
         if (pending.current[data.cmd_id]) settle(data.cmd_id, data)
         else early.current = { [data.cmd_id]: data }
       }
-    })
+    }, load)     // lúc mất kết nối có thể đã có cảnh báo hoặc lộ trình mới
   }, [settle])
 
   // Camera chạy ở mọi thẻ của trang, để app và desktop vẫn có hình

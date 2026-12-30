@@ -24,7 +24,10 @@ export default function Map({ points = [], track = [], uav, onPick, fitTrack }) 
       path: L.polyline([], { color: '#0b6e4f', weight: 3 }).addTo(map),
       uav: null,
     }
-    return () => map.remove()
+    return () => {
+      map._animatingZoom = false      // Leaflet 1.9 không hủy hẹn giờ phóng to, để nguyên thì nó chạy tiếp trên bản đồ đã gỡ
+      map.remove()
+    }
   }, [])
 
   useEffect(() => {

@@ -34,6 +34,7 @@ Tất cả là JSON. Trừ đăng nhập, mọi yêu cầu có header `Authoriza
 - Kết quả thật của lệnh và của việc giao lộ trình đến qua tin `ack`. Khi `ok` là false, hiện `reason`.
 - Lộ trình chỉ được nhận khi UAV ở IDLE, từ 1 đến 16 điểm, mỗi điểm cách nơi xuất phát tối đa 2 km.
 - MANUAL tự chuyển UAV sang lái tay. Sau 1 giây không có lệnh mới, UAV đứng yên.
+- Máy khách nhận tin quá chậm thì máy chủ đóng `/ws` (mã 1013). Mỗi lần nối lại, máy khách phải tải lại trạng thái và cảnh báo vì có thể đã bỏ lỡ tin.
 - LOW_BATTERY là `warning` khi pin dưới 20%, `critical` khi dưới 10%.
 
 | Phương thức | Đường dẫn | Gửi | Nhận |

@@ -34,8 +34,14 @@ Uav uav({HOME_LAT, HOME_LON});
 Flight& flight = uav.flight;
 Inputs slow;                     // số đo của tác vụ ngoại vi
 SemaphoreHandle_t lock;          // bảo vệ `uav` và `slow`
-volatile bool linkUp = false;    // nối được broker và máy chủ còn sống
-uint32_t lastBeat = 0;           // 0: chưa nghe thấy máy chủ lần nào
+volatile bool mqttUp = false;    // còn nối với broker
+volatile uint32_t lastBeat = 0;  // 0: chưa nghe thấy máy chủ lần nào
+
+// Nối được broker và máy chủ còn sống. Mỗi tác vụ tự tính khi cần, vì loop() có thể kẹt nhiều giây lúc mạng chết
+bool linkUp() {
+  uint32_t beat = lastBeat;
+  return mqttUp && (!beat || millis() - beat < HEARTBEAT_MS);
+}
 volatile bool buzzing = false;
 
 struct Guard {
@@ -93,7 +99,7 @@ void drawOled(const Flight& f) {
   oled.printf("\nPin %.0f%%  Cao %.1fm\n", f.in.battery, f.alt);
   if (f.in.gps) oled.printf("GPS %d ve tinh\n", f.in.sats); else oled.println("GPS MAT");
   oled.printf("Nghieng %.0f/%.0f do\n", f.in.roll, f.in.pitch);
-  oled.printf("Diem %d/%d  Mang %s", f.wp, f.wpCount, linkUp ? "OK" : "MAT");
+  oled.printf("Diem %d/%d  Mang %s", f.wp, f.wpCount, linkUp() ? "OK" : "MAT");
   oled.display();
 }
 
@@ -113,7 +119,7 @@ void flightTask(void*) {
       while (Serial2.available()) uav.gpsByte(Serial2.read());
       Inputs in = slow;
       in.estop = digitalRead(PIN_ESTOP) == LOW;
-      in.link = linkUp;
+      in.link = linkUp();
       uav.step(data, in, dt);
       memcpy(us, uav.us, sizeof us);
     }
@@ -139,7 +145,7 @@ void peripheralTask(void*) {
     bool alarm = view.state == EMERGENCY || motion;
     buzzing = alarm;
     digitalWrite(PIN_LED_RED, alarm || view.state == AVOID);
-    digitalWrite(PIN_LED_GREEN, linkUp);
+    digitalWrite(PIN_LED_GREEN, linkUp());
     if (millis() - lastOled >= OLED_MS) { lastOled = millis(); drawOled(view); }
     delay(PERIPHERAL_MS);
   }
@@ -244,11 +250,14 @@ void setup() {
 }
 
 void loop() {
-  if (!mqtt.connected()) connectMqtt();
-  if (mqtt.connected()) {
+  mqttUp = mqtt.connected();       // báo mất trước khi nối lại, vì nối lại có thể kẹt nhiều giây
+  if (!mqttUp) {
+    connectMqtt();
+    mqttUp = mqtt.connected();
+  }
+  if (mqttUp) {
     mqtt.loop();
     publishAll();
   }
-  linkUp = mqtt.connected() && (!lastBeat || millis() - lastBeat < HEARTBEAT_MS);
   delay(20);
 }

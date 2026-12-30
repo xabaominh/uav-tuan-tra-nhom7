@@ -121,6 +121,26 @@ def test_manual_while_low():
     for _ in range(4): u.cmd("MANUAL", up=1); u.run(0.5)
     assert low + 1 < u.true["z"] < low + 5
 
+def test_rtl_while_low_climbs_before_flying_home():
+    u = flying(); u.run(8); u.cmd("LAND")             # đang ở giữa đường
+    for _ in range(200):
+        if u.true["z"] < 1.2: break
+        u.run(0.1)
+    x, y = u.true["x"], u.true["y"]
+    assert math.hypot(x, y) > 10 and u.cmd("RTL")["ok"]
+    while u.run(0.2) == "RTL":
+        assert u.true["z"] > 0.4, u.true
+        if math.hypot(u.true["x"] - x, u.true["y"] - y) > 2:
+            assert u.true["z"] > 2.3, u.true          # độ cao bay tối thiểu là 3 m, trừ sai số đo
+    assert math.hypot(u.true["x"], u.true["y"]) < 3 and u.t["state"] == "LAND"
+
+def test_rtl_over_home_lands_without_climbing():
+    u = Uav(); u.cmd("TAKEOFF")
+    while u.true["z"] < 1: u.run(0.1)
+    u.cmd("RTL"); high = 0
+    while u.run(0.2) != "IDLE": high = max(high, u.true["z"])
+    assert high < 2.3, high
+
 def test_low_battery_during_avoid():
     u = flying(); u.run(6); u.sense(distance=30); u.run(0.5)
     u.sense(battery=15); u.run(0.1)

@@ -17,14 +17,16 @@ export async function api(path, { method = 'GET', body } = {}) {
   return data
 }
 
-// Mở WebSocket và tự nối lại khi rớt. Trả về hàm đóng.
-export function openSocket(onMessage) {
-  let ws, timer, closed = false
+// Mở WebSocket và tự nối lại khi rớt. onReopen chạy mỗi lần nối lại được. Trả về hàm đóng.
+export function openSocket(onMessage, onReopen) {
+  let ws, timer, closed = false, lost = false
   const connect = () => {
     ws = new WebSocket(`${location.origin.replace('http', 'ws')}/ws?token=${encodeURIComponent(getToken())}`)
+    ws.onopen = () => { if (lost) onReopen(); lost = false }
     ws.onmessage = (e) => onMessage(JSON.parse(e.data))
     ws.onclose = () => {
       if (closed) return
+      lost = true
       onMessage({ type: 'status', data: { online: false } })
       timer = setTimeout(connect, 2000)
     }

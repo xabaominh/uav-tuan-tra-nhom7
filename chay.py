@@ -27,29 +27,40 @@ def dung(loi):
     raise SystemExit(f"\nKHÔNG CHẠY ĐƯỢC: {loi}")
 
 
+def pip_cai(tep, *them):
+    lenh = [PYTHON, "-m", "pip", "install", "--disable-pip-version-check", "-q", *them, "-r", tep]
+    return subprocess.run(lenh).returncode == 0
+
+
 def cai_thu_vien():
-    """Cài một lần. Chỉ cài lại khi danh sách thư viện đổi hoặc lần trước chưa xong."""
-    can = [(SERVER / "requirements.txt", True), (GOC / "mo_phong/requirements.txt", True),
-           (SERVER / "requirements-camera.txt", False)]
+    """Cài một lần. Chỉ cài lại từ đầu khi danh sách thư viện đổi hoặc phần bắt buộc chưa xong.
+    Riêng phần nhận diện người chưa cài được thì lần sau chỉ thử lại phần đó, vì xóa hết mà mất mạng là không chạy nổi."""
+    bat_buoc = [SERVER / "requirements.txt", GOC / "mo_phong/requirements.txt"]
+    camera = SERVER / "requirements-camera.txt"
     dau = MOI_TRUONG / "da-cai.txt"
-    ma = hashlib.sha256(b"".join(f.read_bytes() for f, _ in can) + str(GOC).encode()).hexdigest()
-    if PYTHON.exists() and dau.exists() and dau.read_text() == ma:
+    ma = hashlib.sha256(b"".join(f.read_bytes() for f in [*bat_buoc, camera]) + str(GOC).encode()).hexdigest()
+    # Ghi kèm bản Python, vì đổi sang Python khác thì phải tạo lại môi trường mới cài được
+    thieu_camera = "{} thieu-camera {}.{}".format(ma, *sys.version_info[:2])
+    da_cai = dau.read_text() if PYTHON.exists() and dau.exists() else ""
+    if da_cai == ma:
         return
-    print("Lần đầu chạy: đang cài thư viện, cần có mạng và mất vài phút...")
-    # clear=True để bỏ môi trường hỏng hoặc môi trường chép từ máy khác sang
-    venv.create(MOI_TRUONG, with_pip=True, clear=True)
-    du = True
-    for tep, bat_buoc in can:
-        kq = subprocess.run([PYTHON, "-m", "pip", "install", "--disable-pip-version-check", "-q", "-r", tep])
-        if kq.returncode and bat_buoc:
+    if da_cai == thieu_camera:
+        print("Đang thử cài lại phần nhận diện người...")
+        xong = pip_cai(camera, "--retries", "1")      # không có mạng thì bỏ qua sớm
+    else:
+        print("Lần đầu chạy: đang cài thư viện, cần có mạng và mất vài phút...")
+        # clear=True để bỏ môi trường hỏng hoặc môi trường chép từ máy khác sang
+        venv.create(MOI_TRUONG, with_pip=True, clear=True)
+        if not all(pip_cai(tep) for tep in bat_buoc):
             dung("cài thư viện bị lỗi. Kiểm tra mạng rồi chạy lại.")
-        if kq.returncode:
-            du = False
-            print("Chưa cài được phần nhận diện người. Hệ thống vẫn chạy, camera vẫn có hình.")
-            if sys.version_info >= (3, 15):
-                print("Phần này cần Python 3.14 trở xuống. Cài thêm Python 3.14 rồi chạy lại.")
-    if du:
+        dau.write_text(thieu_camera)
+        xong = pip_cai(camera)
+    if xong:
         dau.write_text(ma)
+        return
+    print("Chưa cài được phần nhận diện người. Hệ thống vẫn chạy, camera vẫn có hình.")
+    if sys.version_info >= (3, 15):
+        print("Phần này cần Python 3.14 trở xuống. Cài thêm Python 3.14 rồi chạy lại.")
 
 
 def doc_env():

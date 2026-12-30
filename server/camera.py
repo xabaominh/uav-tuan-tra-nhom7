@@ -5,6 +5,7 @@ Nguồn hiện nay là camera ảo trên website hoặc trong Webots. Camera th�
 import asyncio
 import time
 from collections import deque
+from contextlib import suppress
 
 from fastapi import WebSocket, WebSocketDisconnect
 
@@ -20,6 +21,18 @@ try:
 except Exception as e:  # thiếu thư viện hoặc thiếu tệp mô hình: camera vẫn chạy, chỉ không nhận diện
     may_nhan_dien, ve_khung = None, None
     print(f"Không bật được nhận diện người: {e!r}")
+
+dang_dong = set()         # giữ các việc đóng đang chạy, kẻo Python dọn mất giữa chừng
+
+
+def dong_ngam(ws, ma):
+    """Đóng WebSocket mà không chờ: phía kia bị treo thì đóng xong mất tới 10 giây."""
+    async def dong():
+        with suppress(Exception):      # phía kia vừa tự đóng
+            await ws.close(ma)
+    viec = asyncio.create_task(dong())
+    dang_dong.add(viec)
+    viec.add_done_callback(dang_dong.discard)
 
 
 class Camera:
@@ -41,14 +54,11 @@ class Camera:
             return
         cu, self.nguon, self.ten_nguon = self.nguon, ws, ten if ten in NGUON else "3d"
         if cu:
-            try:
-                await cu.close(4409)
-            except RuntimeError:
-                pass                   # nguồn cũ vừa tự đóng
-        await ws.accept()
-        await self.phat("camera", self.trang_thai())
+            dong_ngam(cu, 4409)
         viec = asyncio.create_task(self.nhan_dien_lien_tuc(ws))
         try:
+            await ws.accept()
+            await self.phat("camera", self.trang_thai())
             while True:
                 b = await ws.receive_bytes()
                 if self.nguon is not ws:
@@ -106,7 +116,10 @@ class Camera:
                 truoc = khung
                 gan_day.append(bool(khung))
                 if khung and (sum(gan_day) >= CAN_THAY or max(k[4] for k in khung) >= CHAC_CHAN):
-                    await self.khi_thay_nguoi(await asyncio.to_thread(ve_khung, anh, khung))
+                    try:
+                        await self.khi_thay_nguoi(await asyncio.to_thread(ve_khung, anh, khung))
+                    except Exception as e:  # hỏng một lần báo, vẫn phải nhận diện tiếp
+                        print(f"Không báo được có người: {e!r}")
             # Nghỉ ít nhất bằng thời gian vừa tính, để máy yếu không bị chiếm hết CPU
             mat = time.monotonic() - bat_dau
             await asyncio.sleep(max(0.01, mat, NHIP_NHAN_DIEN - mat))

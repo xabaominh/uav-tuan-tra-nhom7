@@ -289,7 +289,10 @@ class ChuyenBay:
             vx, vy = self.lai_tay(dt)
         elif s == "RTL":
             xa_nha = math.hypot(self.x, self.y) > TOI_DIEM_M
-            if not (xa_nha and self.gap_vat_can()):
+            if xa_nha and self.dich.z < CAO_MIN:
+                self.len_xuong(CAO_MIN, V_DOC, dt)
+            du_cao = self.alt >= CAO_MIN - 0.5            # lên đủ độ cao bay rồi mới đi ngang
+            if not xa_nha or (du_cao and not self.gap_vat_can()):
                 toi, vx, vy = self.bay_toi(0, 0, dt)
                 if toi:
                     self.dich.x = self.dich.y = 0         # hạ đúng điểm xuất phát

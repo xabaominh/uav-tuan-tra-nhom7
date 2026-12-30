@@ -186,7 +186,11 @@ class Flight {
       case AVOID: avoid(vx, vy, dt); break;
       case MANUAL: manual(vx, vy, dt); break;
       case RTL:
-        if (hypotf(x, y) > ARRIVE_M && blocked()) break;
+        if (hypotf(x, y) > ARRIVE_M) {
+          if (target.z < MIN_ALT) climb(MIN_ALT, CLIMB_MS, dt);
+          if (alt < MIN_ALT - 0.5f) break;     // lên đủ độ cao bay rồi mới đi ngang
+          if (blocked()) break;
+        }
         if (goTo(0, 0, vx, vy, dt)) {
           target.x = target.y = 0;             // hạ đúng điểm xuất phát
           state = LAND;

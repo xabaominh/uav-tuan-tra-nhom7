@@ -9,7 +9,7 @@ import os
 import secrets
 import sqlite3
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Literal
 
@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from camera import camera
+from camera import camera, dong_ngam
 
 HERE = Path(__file__).parent
 
@@ -50,7 +50,8 @@ OFFLINE_AFTER = float(os.getenv("OFFLINE_AFTER", "10"))   # giây không có tel
 MANUAL_LOCK = 5         # giây giữ quyền lái sau lệnh lái tay cuối cùng
 OVERRIDE_LOCK = 3       # giây chặn lái tay sau khi phiên khác ra lệnh
 HEARTBEAT = 2           # giây giữa hai nhịp báo cho UAV biết máy chủ còn sống
-RESUME_FLIGHT = 120     # giây: máy chủ mở lại trong khoảng này thì nối tiếp chuyến bay đang dở
+SAVE_TRIES = 30         # số lần ghi một cảnh báo khi cơ sở dữ liệu bận, cách nhau 1 giây
+RESUME_FLIGHT = 120     # giây: máy chủ mở lại hoặc UAV có sóng lại trong khoảng này thì nối tiếp chuyến bay đang dở
 INTRUDER_MERGE = 30     # giây: PIR và camera cùng thấy người thì chỉ là một cảnh báo
 COMMANDS = {"TAKEOFF", "START_PATROL", "RTL", "LAND", "ESTOP", "RESET", "MANUAL"}
 
@@ -80,10 +81,21 @@ if "source" not in {c["name"] for c in db.execute("PRAGMA table_info(alerts)")}:
     db.execute("ALTER TABLE alerts ADD COLUMN source TEXT")
     db.execute("ALTER TABLE alerts ADD COLUMN snapshot TEXT")
 SNAP_DIR.mkdir(exist_ok=True)
+# Chương trình khác đang giữ tệp thì chỉ chờ chút ít: máy chủ chạy một luồng, chờ lâu thì mọi lệnh và số liệu đứng theo
+db.execute("PRAGMA busy_timeout = 200")
 
 
 def rows(sql, *args):
     return [dict(r) for r in db.execute(sql, args)]
+
+
+@contextmanager
+def best_effort(what):
+    """Không ghi được cơ sở dữ liệu thì chỉ mất phần lưu trữ, lệnh và số liệu trực tiếp vẫn phải đi tiếp."""
+    try:
+        yield
+    except sqlite3.Error as e:
+        print(f"Không ghi được {what}: {e!r}")
 
 
 def alert_json(row):
@@ -121,6 +133,7 @@ async def broadcast(kind, data):
             await asyncio.wait_for(ws.send_text(text), 2)
         except Exception:
             live.sockets.discard(ws)
+            dong_ngam(ws, 1013)       # để trang biết mà nối lại, thay vì đứng im
 
 
 async def announce_status():
@@ -129,14 +142,26 @@ async def announce_status():
         await broadcast("status", {"online": live.announced})
 
 
+def close_lost_flight(now):
+    """UAV mất liên lạc quá lâu thì chuyến bay kết thúc ở mẫu cuối, giống lúc máy chủ khởi động lại."""
+    last = rows("SELECT MAX(ts) AS ts FROM telemetry WHERE flight_id=?", live.flight_id)[0]["ts"]
+    if last and now - last > RESUME_FLIGHT:
+        db.execute("UPDATE flights SET ended=? WHERE id=?", (last, live.flight_id))
+        live.flight_id = None
+
+
 def store_telemetry(d):
     """Mỗi lần cất cánh tới lúc về IDLE là một chuyến bay."""
+    if live.flight_id:
+        close_lost_flight(d["ts"])
     if d["state"] == "IDLE":
         if live.flight_id:
             db.execute("UPDATE flights SET ended=? WHERE id=?", (d["ts"], live.flight_id))
             live.flight_id = None
         return
     if not live.flight_id:
+        if d["state"] == "EMERGENCY":      # dừng khẩn cấp khi còn ở mặt đất, UAV chưa bay
+            return
         live.flight_id = db.execute(
             "INSERT INTO flights(uav, started) VALUES (?,?)", (UAV_ID, d["ts"])).lastrowid
     db.execute("INSERT INTO telemetry VALUES (?,?,?,?,?,?,?,?,?)",
@@ -184,7 +209,11 @@ async def on_camera_person(jpeg):
     fresh = alert_id is None or time.time() - seen > INTRUDER_MERGE
     if fresh or not rows("SELECT 1 FROM alerts WHERE id=? AND snapshot IS NOT NULL", alert_id):
         name = f"{int(time.time())}-{secrets.token_hex(4)}.jpg"
-        (SNAP_DIR / name).write_bytes(jpeg)
+        try:
+            (SNAP_DIR / name).write_bytes(jpeg)
+        except OSError as e:          # không có ảnh thì vẫn phải báo có người
+            print(f"Không lưu được ảnh cảnh báo: {e!r}")
+            name = None
     await report_intruder("camera", "critical", s["lat"], s["lon"],
                           "Camera phát hiện người trong khu vực tuần tra", name)
 
@@ -195,10 +224,12 @@ async def on_uav_message(tail, d):
         d = {**d, "ts": now, "lat": float(d["lat"]), "lon": float(d["lon"]),
              "alt": float(d["alt"]), "state": str(d["state"])}
         live.state, live.last_seen, live.declared = d, now, True
-        store_telemetry(d)
+        with best_effort("dữ liệu bay"):
+            store_telemetry(d)
         if live.mission and d.get("wpCount") == 0:      # UAV vừa khởi động lại nên không còn lộ trình
             live.mission = None
-            db.execute("DELETE FROM current_mission")
+            with best_effort("lộ trình đang giao"):
+                db.execute("DELETE FROM current_mission")
         await announce_status()
         await broadcast("telemetry", d)
     elif tail == "event":
@@ -212,19 +243,25 @@ async def on_uav_message(tail, d):
         await announce_status()
     elif tail == "ack":
         ok, reason = bool(d["ok"]), d.get("reason")
-        db.execute("UPDATE commands SET ok=?, reason=? WHERE id=?", (ok, reason, str(d["cmd_id"])))
+        with best_effort("kết quả lệnh"):
+            db.execute("UPDATE commands SET ok=?, reason=? WHERE id=?", (ok, reason, str(d["cmd_id"])))
         mission = live.assigning.pop(d["cmd_id"], None)
         if mission and ok:
             live.mission = mission
-            db.execute("INSERT OR REPLACE INTO current_mission VALUES (1, ?)", (json.dumps(mission),))
+            with best_effort("lộ trình đang giao"):
+                db.execute("INSERT OR REPLACE INTO current_mission VALUES (1, ?)", (json.dumps(mission),))
         await broadcast("ack", {"cmd_id": d["cmd_id"], "ok": ok, "reason": reason})
 
 
 async def handle_raw(topic, payload):
-    try:
-        await on_uav_message(topic.rsplit("/", 1)[-1], json.loads(payload))
-    except (ValueError, KeyError, TypeError, AttributeError) as e:
-        print(f"Bỏ qua bản tin sai định dạng ở {topic}: {e!r}")
+    for _ in range(SAVE_TRIES):
+        try:
+            return await on_uav_message(topic.rsplit("/", 1)[-1], json.loads(payload))
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            return print(f"Bỏ qua bản tin sai định dạng ở {topic}: {e!r}")
+        except sqlite3.Error as e:      # chỉ cảnh báo mới dừng ở đây. UAV gửi có một lần nên phải ghi lại
+            print(f"Chưa ghi được cảnh báo: {e!r}")
+        await asyncio.sleep(1)
 
 
 # ---------- MQTT ----------
@@ -257,11 +294,22 @@ def send_to_uav(tail, body, username):
     cmd_id = secrets.token_hex(4)
     # Lệnh lái tay gửi 5 lần mỗi giây nên không ghi vào nhật ký
     if body.get("type") != "MANUAL":
-        db.execute("INSERT INTO commands(id, uav, ts, username, type) VALUES (?,?,?,?,?)",
-                   (cmd_id, UAV_ID, time.time(), username, body.get("type", "MISSION")))
+        with best_effort("nhật ký lệnh"):
+            db.execute("INSERT INTO commands(id, uav, ts, username, type) VALUES (?,?,?,?,?)",
+                       (cmd_id, UAV_ID, time.time(), username, body.get("type", "MISSION")))
     qos = 0 if body.get("type") == "MANUAL" else 1
     client.publish(f"uav/{UAV_ID}/{tail}", json.dumps({"cmd_id": cmd_id, **body}), qos=qos)
     return cmd_id
+
+
+async def beat():
+    """Báo cho UAV biết máy chủ còn sống, và xem UAV còn liên lạc không."""
+    if client.is_connected():
+        client.publish(f"uav/{UAV_ID}/heartbeat", "1")
+    if live.flight_id:
+        with best_effort("lúc kết thúc chuyến bay"):
+            close_lost_flight(time.time())
+    await announce_status()
 
 
 @asynccontextmanager
@@ -280,9 +328,7 @@ async def lifespan(_app):
     async def watchdog():
         while True:
             await asyncio.sleep(HEARTBEAT)
-            if client.is_connected():
-                client.publish(f"uav/{UAV_ID}/heartbeat", "1")
-            await announce_status()
+            await beat()
 
     task = asyncio.create_task(watchdog())
     yield
@@ -440,7 +486,7 @@ async def delete_mission(mission_id: int, _=Depends(session)):
 
 @app.get("/api/alerts")
 async def alerts(limit: int = 50, _=Depends(session)):
-    return [alert_json(a) for a in rows("SELECT * FROM alerts ORDER BY id DESC LIMIT ?", min(limit, 500))]
+    return [alert_json(a) for a in rows("SELECT * FROM alerts ORDER BY id DESC LIMIT ?", max(0, min(limit, 500)))]
 
 
 @app.post("/api/alerts/{alert_id}/ack")
@@ -472,7 +518,7 @@ async def track(flight_id: int, _=Depends(session)):
 
 @app.get("/api/commands")
 async def commands(limit: int = 50, _=Depends(session)):
-    return rows("SELECT * FROM commands ORDER BY ts DESC LIMIT ?", min(limit, 500))
+    return rows("SELECT * FROM commands ORDER BY ts DESC LIMIT ?", max(0, min(limit, 500)))
 
 
 @app.websocket("/ws")
